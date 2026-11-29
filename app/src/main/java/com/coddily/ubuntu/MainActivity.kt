@@ -75,17 +75,8 @@ class MainActivity : ComponentActivity() {
         AppLog.init(filesDir)
         if (Desktop.phase == Phase.Idle) // no cambiar de escritorio con uno en marcha
             Desktop.flavor = runCatching { Flavor.valueOf(prefs.getString("flavor", null)!!) }.getOrDefault(Flavor.Xfce)
-        if (BuildConfig.DEBUG) { // gancho de pruebas: adb shell am start ... --es flavor Gnome --es do start | --es sh "cmd"
-            intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
-            if (intent.getStringExtra("do") == "start") start()
-            intent.getStringExtra("sh")?.let { script ->
-                thread {
-                    AppLog.add("$ $script")
-                    val code = Proot(this).shell(Rootfs.dir(this), script, AppLog::add)
-                    AppLog.add("[exit $code]")
-                }
-            }
-        }
+        debugHook(intent)
+        addOnNewIntentListener { debugHook(it) } // también con la app ya abierta
         setContent {
             MaterialTheme(colorScheme = Scheme) { Surface(Modifier.fillMaxSize()) {
                 var viewer by remember { mutableStateOf(false) }
@@ -96,6 +87,20 @@ class MainActivity : ComponentActivity() {
                     onStop = { Desktop.stop(this) },
                 )
             } }
+        }
+    }
+
+    /** Gancho de pruebas (solo debug): adb shell am start ... --es flavor Gnome --es do start | --es sh "cmd" */
+    private fun debugHook(intent: android.content.Intent) {
+        if (!BuildConfig.DEBUG) return
+        intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
+        if (intent.getStringExtra("do") == "start") start()
+        intent.getStringExtra("sh")?.let { script ->
+            thread {
+                AppLog.add("$ $script")
+                val code = Proot(this).shell(Rootfs.dir(this), script, AppLog::add)
+                AppLog.add("[exit $code]")
+            }
         }
     }
 
