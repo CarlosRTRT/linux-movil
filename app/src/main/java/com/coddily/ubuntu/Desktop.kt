@@ -108,6 +108,8 @@ class DesktopService : Service() {
         val dm = resources.displayMetrics
         val w = (900 * maxOf(dm.widthPixels, dm.heightPixels) / minOf(dm.widthPixels, dm.heightPixels)) and 1.inv()
         File(root, "root/.vnc/geometry").writeText("${w}x900")
+        val gpu = runCatching { proot.startVirgl(root, File(filesDir, "virgl.log")) }.getOrDefault(false)
+        AppLog.add(if (gpu) ">> GPU (virgl) lista" else ">> GPU no disponible: dibujo por CPU")
         val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()}") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")

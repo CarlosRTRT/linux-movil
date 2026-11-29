@@ -20,6 +20,13 @@ for a in tracker-miner-fs-3 update-notifier ubuntu-advantage-notification geoclu
   printf '[Desktop Entry]\nType=Application\nHidden=true\n' > /root/.config/autostart/$a.desktop
 done
 
+# GPU del teléfono vía virgl (la app arranca el servidor). Medido en S23: 8-22x más rápida en 3D
+# pesado, pero cada cuadro mostrado se copia de vuelta: en 2D ligero pierde contra la CPU y con
+# GNOME entero no arranca antes y deja media pantalla negra. Así que el escritorio va por CPU
+# y `gpu <programa>` lanza apps 3D (juegos, Blender, WebGL…) con la GPU.
+printf '#!/bin/sh\n# Ejecuta un programa con la GPU del teléfono (virgl) si está disponible\n[ -S /tmp/.virgl_test ] && export GALLIUM_DRIVER=virpipe\nexec "$@"\n' > /usr/local/bin/gpu
+chmod +x /usr/local/bin/gpu
+
 if [ "$SESSION" = gnome ]; then
   # Velocidad: todo se dibuja por software, así que nada de animaciones ni de la extensión de
   # iconos de escritorio (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
