@@ -80,10 +80,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = Scheme) { Surface(Modifier.fillMaxSize()) {
                 var viewer by remember { mutableStateOf(false) }
-                LaunchedEffect(Desktop.phase) { if (Desktop.phase == Phase.Ready) viewer = true }
+                // Servidor X integrado: su propia pantalla (termux-x11). VNC: nuestro visor web.
+                val open = { if (Desktop.x11) X11.show(this) else viewer = true }
+                LaunchedEffect(Desktop.phase) { if (Desktop.phase == Phase.Ready) open() }
                 if (viewer && Desktop.phase == Phase.Ready) Viewer(onClose = { viewer = false })
                 else Home(
-                    onPrimary = { if (Desktop.phase == Phase.Ready) viewer = true else startAsking() },
+                    onPrimary = { if (Desktop.phase == Phase.Ready) open() else startAsking() },
                     onStop = { Desktop.stop(this) },
                 )
             } }
