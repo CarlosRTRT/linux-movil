@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <!-- El servidor X de termux-x11 corre con nuestro uid y necesita ver ese paquete -->
-    <queries>
-        <package android:name="com.termux.x11" />
-    </queries>
+    <!-- Viene de termux-x11; Android no se lo da a apps normales, así que fuera -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:node="remove" />
 
     <application
         android:extractNativeLibs="true"
@@ -25,6 +23,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Pantalla X de termux-x11: la abre nuestra app, sin icono propio en el cajón -->
+        <activity android:name="com.termux.x11.MainActivity" tools:node="merge">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+        <activity android:name="com.termux.x11.LoriePreferences" tools:node="merge">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+        <!-- Solo nuestro propio proceso (el servidor X) debe poder mandarle órdenes -->
+        <receiver android:name="com.termux.x11.LorieApp$Receiver"
+            android:exported="false" tools:replace="android:exported" />
+        <receiver android:name="com.termux.x11.LoriePreferences$Receiver"
+            android:exported="false" tools:replace="android:exported" />
+        <!-- Servicio de accesibilidad para capturar teclas: no lo usamos -->
+        <service android:name="com.termux.x11.utils.KeyInterceptor" tools:node="remove" />
+
         <service
             android:name=".DesktopService"
             android:exported="false"
