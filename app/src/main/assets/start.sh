@@ -49,8 +49,12 @@ else
 fi
 
 echo ">> sesión lanzada"
+# noVNC "pega" un toque al anterior si cae a <50 px y <1 s (para dobles toques). Con el escritorio
+# escalado al móvil eso son ~4 entradas de menú: los toques cercanos iban al sitio equivocado.
+sed -i -E 's/^const DOUBLE_TAP_TIMEOUT = [0-9]+;/const DOUBLE_TAP_TIMEOUT = 400;/; s/^const DOUBLE_TAP_THRESHOLD = [0-9]+;/const DOUBLE_TAP_THRESHOLD = 12;/' /usr/share/novnc/core/rfb.js
 websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 > /tmp/ws.log 2>&1 &
-until (exec 3<>/dev/tcp/127.0.0.1/6080) 2>/dev/null; do sleep 1; done
+for i in $(seq 30); do (exec 3<>/dev/tcp/127.0.0.1/6080) 2>/dev/null && break; sleep 1; done
+(exec 3<>/dev/tcp/127.0.0.1/6080) 2>/dev/null || { echo "ERROR: el visor (websockify) no arrancó"; tail -3 /tmp/ws.log; exit 1; }
 # GNOME dibuja por software y tarda: no decir "listo" hasta que la interfaz exista
 if [ "$SESSION" = gnome ]; then
   for i in $(seq 180); do grep -q "GNOME Shell started" /tmp/session.log && break; sleep 1; done

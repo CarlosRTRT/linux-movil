@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -271,6 +272,8 @@ class MainActivity : ComponentActivity() {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.cacheMode = WebSettings.LOAD_NO_CACHE // servidor local: siempre el noVNC parcheado
+
                     webViewClient = object : WebViewClient() {
                         // Pestaña de noVNC a la derecha: a la izquierda tapa el dock de Ubuntu (solo recarga la 1.ª vez)
                         override fun onPageFinished(view: WebView, url: String) = view.evaluateJavascript(

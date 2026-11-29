@@ -60,6 +60,7 @@ object Desktop {
 /** Servicio en primer plano: instala lo que falte y mantiene vivo el escritorio. */
 class DesktopService : Service() {
     private var worker: Thread? = null
+    @Volatile private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -107,11 +108,13 @@ class DesktopService : Service() {
         val dm = resources.displayMetrics
         val w = (900 * maxOf(dm.widthPixels, dm.heightPixels) / minOf(dm.widthPixels, dm.heightPixels)) and 1.inv()
         File(root, "root/.vnc/geometry").writeText("${w}x900")
-        proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()}") {
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()}") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }
-        if (Desktop.phase == Phase.Ready) Desktop.phase = Phase.Idle // terminó solo
+        if (stopped) return // lo detuvo el usuario
+        check(Desktop.phase == Phase.Ready) { "El escritorio no arrancó (código $code). Revisa los detalles." }
+        Desktop.phase = Phase.Idle // la sesión terminó sola (p. ej. cerrar sesión)
     }
 
     private fun copyAsset(name: String, root: File) =
@@ -131,6 +134,7 @@ class DesktopService : Service() {
     }
 
     override fun onDestroy() {
+        stopped = true
         Desktop.killAll()
         if (Desktop.phase != Phase.Error) Desktop.phase = Phase.Idle
         Desktop.progress = null
