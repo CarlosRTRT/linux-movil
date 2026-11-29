@@ -11,6 +11,11 @@ if [ "$PANTALLA" = x11 ]; then
   [ -S /tmp/.X11-unix/X0 ] || { echo "ERROR: el servidor X no está en marcha"; exit 1; }
   # Driver OpenGL nativo de la Adreno (Mesa freedreno/KGSL); sin él, Mesa elige solo (zink o CPU)
   if [ -f /root/.gpu-done ]; then export MESA_LOADER_DRIVER_OVERRIDE=kgsl; echo ">> GPU Adreno activa"; fi
+  # Adreno 740: con la compresión UBWC el servidor X lee cuadros que parpadean (problema conocido,
+  # lfdevs/mesa-for-android-container#99). Sin ella va estable y al mismo ritmo (S23: 270 FPS).
+  case "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in
+    Adreno740*) export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc ;;
+  esac
   echo ">> servidor X listo"
 else
   export DISPLAY=:1
