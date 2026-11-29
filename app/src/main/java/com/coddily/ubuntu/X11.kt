@@ -36,9 +36,9 @@ object X11 {
     /** Arranca el servidor X :0. Su socket aparece en el /tmp de Ubuntu. */
     fun start(ctx: Context, rootfs: File, log: File): Process {
         File(rootfs, "tmp/.X11-unix/X0").delete()
-        // -legacy-drawing: en el S23 rindió más (glmark2 466 frente a 271)
+        // Sin -legacy-drawing: ese modo sube la pantalla entera en cada cuadro y parpadeaba
         val pb = ProcessBuilder("/system/bin/app_process", "-Xnoimage-dex2oat", "/",
-            "com.coddily.ubuntu.XServerMain", ":0", "-legacy-drawing")
+            "com.coddily.ubuntu.XServerMain", ":0")
             .redirectErrorStream(true).redirectOutput(log)
         pb.environment().apply {
             put("CLASSPATH", dexOnlyApk(ctx).path)
