@@ -95,6 +95,16 @@ class MainActivity : ComponentActivity() {
         if (!BuildConfig.DEBUG) return
         intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
         if (intent.getStringExtra("do") == "start") start()
+        intent.getStringExtra("host")?.let { cmd -> // comando del lado Android, como la app
+            thread {
+                AppLog.add("# $cmd")
+                val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true)
+                pb.environment()["TMPDIR"] = File(Rootfs.dir(this), "tmp").path
+                val p = pb.start()
+                p.inputStream.bufferedReader().forEachLine(AppLog::add)
+                AppLog.add("[host exit ${p.waitFor()}]")
+            }
+        }
         intent.getStringExtra("sh")?.let { script ->
             thread {
                 AppLog.add("$ $script")
