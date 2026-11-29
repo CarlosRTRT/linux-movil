@@ -1,0 +1,139 @@
+package com.coddily.ubuntu
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.system.Os
+import android.system.OsConstants
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import java.io.File
+import java.security.SecureRandom
+import kotlin.concurrent.thread
+import kotlin.random.asKotlinRandom
+
+enum class Phase { Idle, Downloading, Installing, Starting, Ready, Error }
+
+/** Los dos escritorios que se pueden elegir. Comparten el mismo Ubuntu; cada uno instala sus paquetes. */
+enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String) {
+    Xfce("XFCE", "Ligero y rápido. Arranca en segundos.", "setup.sh", "root/.setup-done"),
+    Gnome("Ubuntu GNOME", "El escritorio original de Ubuntu, con su dock y su estilo. Más pesado: tarda 1–2 min en arrancar y va más lento.",
+        "setup-gnome.sh", "root/.setup-gnome-done");
+
+    fun installed(ctx: Context) = File(Rootfs.dir(ctx), marker).exists()
+}
+
+/** Estado del escritorio, observado por la UI. */
+object Desktop {
+    var flavor by mutableStateOf(Flavor.Xfce)
+    var phase by mutableStateOf(Phase.Idle)
+    var progress by mutableStateOf<Float?>(null) // null = progreso indeterminado
+    var detail by mutableStateOf("")
+    var password = ""
+
+    fun url() = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&quality=7&compression=0&reconnect=true&show_dot=true&password=$password"
+
+    fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, DesktopService::class.java))
+    fun stop(ctx: Context) = ctx.stopService(Intent(ctx, DesktopService::class.java))
+
+    /** Mata todo proceso de nuestro uid salvo la app: proot y todo lo que lanzó dentro. */
+    fun killAll() {
+        val me = android.os.Process.myPid(); val uid = android.os.Process.myUid()
+        File("/proc").listFiles()?.forEach { f ->
+            val pid = f.name.toIntOrNull() ?: return@forEach
+            if (pid != me && runCatching { Os.stat(f.path).st_uid == uid }.getOrDefault(false))
+                runCatching { Os.kill(pid, OsConstants.SIGKILL) }
+        }
+    }
+}
+
+/** Servicio en primer plano: instala lo que falte y mantiene vivo el escritorio. */
+class DesktopService : Service() {
+    private var worker: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        ServiceCompat.startForeground(this, 1, notification("Preparando…"), type)
+        if (worker == null) worker = thread {
+            runCatching { work() }.onFailure {
+                AppLog.add("ERROR: $it")
+                Desktop.phase = Phase.Error; Desktop.detail = it.message ?: it.toString()
+            }
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun set(phase: Phase, detail: String, progress: Float? = null) {
+        Desktop.phase = phase; Desktop.detail = detail; Desktop.progress = progress
+        getSystemService(NotificationManager::class.java).notify(1, notification(detail))
+    }
+
+    private fun work() {
+        AppLog.add(">> Servicio iniciado")
+        val root = Rootfs.dir(this)
+        val proot = Proot(this)
+        Desktop.killAll() // restos de una sesión anterior
+        AppLog.add(">> proot preparado")
+        if (!Rootfs.installed(this)) {
+            set(Phase.Downloading, "Descargando Ubuntu…", 0f)
+            Rootfs.install(this, AppLog::add) { Desktop.progress = it }
+        }
+        val flavor = Desktop.flavor
+        if (!flavor.installed(this)) {
+            set(Phase.Installing, "Instalando ${flavor.title}…")
+            copyAsset(flavor.setup, root)
+            val code = proot.shell(root, "bash /root/${flavor.setup}") { AppLog.add(it); Desktop.detail = it.take(80) }
+            check(code == 0) { "La instalación falló (código $code). Revisa los detalles." }
+        }
+        set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME (1–2 min)…" else "Arrancando el escritorio…")
+        copyAsset("start.sh", root)
+        Desktop.password = (1..8).map { "abcdefghjkmnpqrstuvwxyz23456789".random(SecureRandom().asKotlinRandom()) }.joinToString("")
+        File(root, "root/.vnc").mkdirs()
+        File(root, "root/.vnc/pass.txt").writeText(Desktop.password + "\n")
+        // Escritorio con la proporción de la pantalla en horizontal (900 px de alto): encaja sin bordes
+        val dm = resources.displayMetrics
+        val w = (900 * maxOf(dm.widthPixels, dm.heightPixels) / minOf(dm.widthPixels, dm.heightPixels)) and 1.inv()
+        File(root, "root/.vnc/geometry").writeText("${w}x900")
+        proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()}") {
+            AppLog.add(it)
+            if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
+        }
+        if (Desktop.phase == Phase.Ready) Desktop.phase = Phase.Idle // terminó solo
+    }
+
+    private fun copyAsset(name: String, root: File) =
+        assets.open(name).use { i -> File(root, "root/$name").outputStream().use { i.copyTo(it) } }
+
+    private fun notification(text: String): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("desktop", "Escritorio", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, "desktop")
+            .setSmallIcon(android.R.drawable.ic_menu_manage)
+            .setContentTitle("Ubuntu Móvil")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        Desktop.killAll()
+        if (Desktop.phase != Phase.Error) Desktop.phase = Phase.Idle
+        Desktop.progress = null
+        super.onDestroy()
+    }
+}

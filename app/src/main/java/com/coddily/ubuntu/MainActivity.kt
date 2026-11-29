@@ -1,0 +1,287 @@
+package com.coddily.ubuntu
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.ActivityInfo
+import android.os.Build
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
+import kotlin.concurrent.thread
+
+/** Registro compartido: pantalla + archivo files/setup.log (para leerlo por adb). */
+object AppLog {
+    var text by mutableStateOf("")
+    private var file: File? = null
+    fun init(dir: File) { file = File(dir, "setup.log") }
+    @Synchronized fun add(line: String) {
+        text = (text + line + "\n").takeLast(20000)
+        file?.appendText("%tT %s\n".format(System.currentTimeMillis(), line)) // con hora: para medir tiempos
+    }
+}
+
+private val Orange = Color(0xFFE95420)
+private val Green = Color(0xFF4CAF50)
+private val Red = Color(0xFFEF5350)
+private val Scheme = darkColorScheme(
+    primary = Orange, onPrimary = Color.White,
+    background = Color(0xFF17171B), surface = Color(0xFF17171B),
+    surfaceVariant = Color(0xFF26262C), onSurfaceVariant = Color(0xFFB9B9C3),
+    outline = Color(0xFF4A4A55),
+)
+
+class MainActivity : ComponentActivity() {
+    private val askNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { start() }
+
+    private fun start() = Desktop.start(this)
+
+    private fun startAsking() {
+        if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) else start()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppLog.init(filesDir)
+        if (Desktop.phase == Phase.Idle) // no cambiar de escritorio con uno en marcha
+            Desktop.flavor = runCatching { Flavor.valueOf(prefs.getString("flavor", null)!!) }.getOrDefault(Flavor.Xfce)
+        if (BuildConfig.DEBUG) { // gancho de pruebas: adb shell am start ... --es flavor Gnome --es do start | --es sh "cmd"
+            intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
+            if (intent.getStringExtra("do") == "start") start()
+            intent.getStringExtra("sh")?.let { script ->
+                thread {
+                    AppLog.add("$ $script")
+                    val code = Proot(this).shell(Rootfs.dir(this), script, AppLog::add)
+                    AppLog.add("[exit $code]")
+                }
+            }
+        }
+        setContent {
+            MaterialTheme(colorScheme = Scheme) { Surface(Modifier.fillMaxSize()) {
+                var viewer by remember { mutableStateOf(false) }
+                LaunchedEffect(Desktop.phase) { if (Desktop.phase == Phase.Ready) viewer = true }
+                if (viewer && Desktop.phase == Phase.Ready) Viewer(onClose = { viewer = false })
+                else Home(
+                    onPrimary = { if (Desktop.phase == Phase.Ready) viewer = true else startAsking() },
+                    onStop = { Desktop.stop(this) },
+                )
+            } }
+        }
+    }
+
+    private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+
+    private fun choose(f: Flavor) {
+        Desktop.flavor = f
+        prefs.edit().putString("flavor", f.name).apply()
+    }
+
+    @Composable
+    private fun Home(onPrimary: () -> Unit, onStop: () -> Unit) {
+        val phase = Desktop.phase
+        val busy = phase == Phase.Downloading || phase == Phase.Installing || phase == Phase.Starting
+        val installed = remember(phase, Desktop.flavor) { Desktop.flavor.installed(this) }
+        var details by remember { mutableStateOf(false) }
+
+        Column(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+        ) {
+            Spacer(Modifier.height(24.dp))
+            Text("Ubuntu Móvil", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("Un escritorio Linux completo en tu teléfono",
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(28.dp))
+
+            StatusCard(phase, installed)
+            Spacer(Modifier.height(20.dp))
+
+            if (!busy && phase != Phase.Ready) {
+                Text("Escritorio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Flavor.entries.forEach { FlavorOption(it) }
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+
+            Button(
+                onClick = onPrimary,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(when {
+                    phase == Phase.Ready -> "Abrir escritorio"
+                    busy -> "Trabajando…"
+                    phase == Phase.Error -> "Reintentar"
+                    installed -> "Iniciar escritorio"
+                    else -> "Instalar y empezar"
+                }, style = MaterialTheme.typography.titleMedium)
+            }
+            if (busy || phase == Phase.Ready) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(16.dp)) { Text("Detener") }
+            }
+
+            if (!installed) {
+                Spacer(Modifier.height(20.dp))
+                Tip("La primera vez se descarga e instala ${Desktop.flavor.title}: varios cientos de MB, " +
+                    "de 5 a 20 minutos. Usa Wi‑Fi. Puedes salir de la app: seguirá trabajando en segundo plano.")
+            } else if (phase == Phase.Ready) {
+                Spacer(Modifier.height(20.dp))
+                Tip("En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. " +
+                    "El teclado se abre desde el panel lateral izquierdo. Usa «atrás» para volver aquí.")
+            }
+
+            Spacer(Modifier.height(24.dp))
+            TextButton(onClick = { details = !details }) {
+                Text(if (details) "Ocultar detalles técnicos" else "Ver detalles técnicos")
+            }
+            AnimatedVisibility(details) {
+                Surface(color = Color(0xFF0E0E11), shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    val scroll = rememberScrollState()
+                    LaunchedEffect(AppLog.text) { scroll.scrollTo(scroll.maxValue) }
+                    Text(AppLog.text.ifEmpty { "Sin actividad todavía." },
+                        fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFC8C8D0), modifier = Modifier.verticalScroll(scroll).padding(12.dp))
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun StatusCard(phase: Phase, installed: Boolean) {
+        val (title, color) = when (phase) {
+            Phase.Idle -> (if (installed) "Listo para usar" else "Aún no instalado") to MaterialTheme.colorScheme.outline
+            Phase.Downloading -> "Descargando Ubuntu" to Orange
+            Phase.Installing -> "Instalando el escritorio" to Orange
+            Phase.Starting -> "Arrancando" to Orange
+            Phase.Ready -> "En marcha" to Green
+            Phase.Error -> "Algo salió mal" to Red
+        }
+        val detail = when (phase) {
+            Phase.Idle -> if (installed) "Pulsa «Iniciar escritorio» para entrar." else "Pulsa «Instalar y empezar»."
+            Phase.Downloading -> Desktop.progress?.let { "${(it * 100).toInt()} % completado" } ?: Desktop.detail
+            else -> Desktop.detail
+        }
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(12.dp).background(color, CircleShape))
+                    Spacer(Modifier.width(12.dp))
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(detail, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                if (phase == Phase.Downloading || phase == Phase.Installing || phase == Phase.Starting) {
+                    Spacer(Modifier.height(16.dp))
+                    val p = Desktop.progress
+                    if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun FlavorOption(f: Flavor) {
+        val selected = Desktop.flavor == f
+        val installed = remember(f, Desktop.phase) { f.installed(this) }
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(2.dp, if (selected) Orange else Color.Transparent),
+            modifier = Modifier.fillMaxWidth()
+                .selectable(selected = selected, role = Role.RadioButton, onClick = { choose(f) }),
+        ) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = selected, onClick = null)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(f.title + if (installed) "  ·  instalado" else "",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(f.blurb, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Tip(text: String) {
+        Surface(color = Orange.copy(alpha = 0.10f), contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(text, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Composable
+    private fun Viewer(onClose: () -> Unit) {
+        BackHandler(onBack = onClose)
+        val view = LocalView.current
+        DisposableEffect(Unit) { // pantalla completa mientras se ve el escritorio
+            val c = WindowCompat.getInsetsController(window, view)
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE // el escritorio es apaisado
+            onDispose {
+                c.show(WindowInsetsCompat.Type.systemBars())
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        AndroidView(
+            factory = {
+                WebView(it).apply {
+                    // Sin esto AndroidView usa WRAP_CONTENT y la página mide 0 de alto (height:100% = 0)
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        // Pestaña de noVNC a la derecha: a la izquierda tapa el dock de Ubuntu (solo recarga la 1.ª vez)
+                        override fun onPageFinished(view: WebView, url: String) = view.evaluateJavascript(
+                            "if (localStorage.getItem('controlbar_pos') !== 'right') {" +
+                                " localStorage.setItem('controlbar_pos', 'right'); location.reload(); }", null)
+                    }
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    loadUrl(Desktop.url())
+                }
+            },
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+        )
+    }
+}
