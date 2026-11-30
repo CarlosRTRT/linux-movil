@@ -181,8 +181,13 @@ class MainActivity : ComponentActivity() {
                     "de 5 a 20 minutos. Usa Wi‑Fi. Puedes salir de la app: seguirá trabajando en segundo plano.")
             } else if (phase == Phase.Ready) {
                 Spacer(Modifier.height(20.dp))
-                Tip("En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. " +
-                    "El teclado se abre desde el panel lateral izquierdo. Usa «atrás» para volver aquí.")
+                Tip(if (Desktop.x11)
+                    "En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. «Atrás» abre el teclado " +
+                        "y deslizar tres dedos hacia abajo muestra la barra de teclas (Esc, Ctrl, Alt…). " +
+                        "Para volver aquí usa el botón de inicio o recientes; para apagar Ubuntu, «Detener» aquí o en la notificación."
+                else
+                    "En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. " +
+                        "El teclado se abre desde el panel lateral izquierdo. Usa «atrás» para volver aquí.")
             }
 
             Spacer(Modifier.height(24.dp))

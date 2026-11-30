@@ -42,4 +42,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation(project(":lorie")) // servidor X + pantalla de termux-x11 (GPL-3)
+    // Para ver la pantalla de termux-x11 como Activity (cerrarla al detener); ya viaja dentro de :lorie
+    compileOnly("androidx.preference:preference:1.2.1")
 }

@@ -65,6 +65,8 @@ object Desktop {
     }
 }
 
+private const val ACTION_STOP = "com.coddily.ubuntu.STOP"
+
 /** Servicio en primer plano: instala lo que falte y mantiene vivo el escritorio. */
 class DesktopService : Service() {
     private var worker: Thread? = null
@@ -73,6 +75,7 @@ class DesktopService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY } // botón de la notificación
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, 1, notification("Preparando…"), type)
         if (worker == null) worker = thread {
@@ -158,11 +161,13 @@ class DesktopService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("desktop", "Escritorio", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, DesktopService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "desktop")
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentTitle("Ubuntu Móvil")
             .setContentText(text)
             .setContentIntent(open)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Detener", stop)
             .setOngoing(true)
             .build()
     }
@@ -170,6 +175,8 @@ class DesktopService : Service() {
     override fun onDestroy() {
         stopped = true
         Desktop.killAll()
+        // Sin escritorio, su pantalla no sirve: cerrarla en vez de dejarla en negro
+        com.termux.x11.MainActivity.getInstances().toList().forEach { it.finish() }
         if (Desktop.phase != Phase.Error) Desktop.phase = Phase.Idle
         Desktop.progress = null
         super.onDestroy()
