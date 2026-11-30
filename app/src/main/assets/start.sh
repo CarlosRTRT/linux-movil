@@ -1,6 +1,13 @@
 SESSION=${1:-xfce}
 # x11: servidor X integrado (termux-x11, lo arranca la app) + GPU nativa. vnc: modo compatible.
 PANTALLA=${2:-vnc}
+ZONA=${3:-}   # zona horaria del teléfono, p. ej. America/Costa_Rica
+RELOJ=${4:-24h}
+
+if [ -n "$ZONA" ] && [ -f "/usr/share/zoneinfo/$ZONA" ]; then
+  ln -sf "/usr/share/zoneinfo/$ZONA" /etc/localtime; echo "$ZONA" > /etc/timezone
+fi
+
 export XDG_RUNTIME_DIR=/tmp/runtime-root
 mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chmod 700 $XDG_RUNTIME_DIR
 # Grupos de Android sin nombre en Ubuntu: darles uno para que la terminal no avise
@@ -56,7 +63,7 @@ if [ "$SESSION" = gnome ]; then
   # (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
   ANIM=false; [ "$PANTALLA" = x11 ] && [ -f /root/.gpu-done ] && ANIM=true
   O=/usr/share/glib-2.0/schemas/99_ubuntu-movil.gschema.override
-  printf '%s\n' '[org.gnome.desktop.interface]' "enable-animations=$ANIM" \
+  printf '%s\n' '[org.gnome.desktop.interface]' "enable-animations=$ANIM" "clock-format='$RELOJ'" \
     '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
     '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
     '[org.gnome.desktop.search-providers]' 'disable-external=true' \

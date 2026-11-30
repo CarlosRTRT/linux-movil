@@ -126,7 +126,10 @@ class DesktopService : Service() {
             AppLog.add(if (gpu) ">> GPU (virgl) lista" else ">> GPU no disponible: dibujo por CPU")
         }
         val pantalla = if (Desktop.x11) "x11" else "vnc"
-        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla") {
+        // Hora de Ubuntu = la del teléfono: zona horaria y formato 12/24 h
+        val tz = java.util.TimeZone.getDefault().id
+        val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }
