@@ -6,7 +6,7 @@
 
 La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
 
-> **Estado: versión 0.1.1, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **Solo funciona con GPU Adreno** (procesadores Snapdragon). Ver [Compatibilidad](#compatibilidad).
+> **Estado: versión 0.1.1, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad).
 
 <details>
 <summary><b>English summary</b></summary>
@@ -46,7 +46,7 @@ Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ub
 
 | Requisito | Detalle |
 |---|---|
-| **GPU** | **Adreno (Snapdragon).** Probado con éxito en la **Adreno 740** (Galaxy S23 Ultra, Android 17). En otras GPU el escritorio puede no arrancar: todavía no hay un modo de respaldo por CPU. |
+| **GPU** | **Adreno (Snapdragon).** Probado con éxito en la **Adreno 740** (Galaxy S23 Ultra, Android 17). Con otra GPU (Mali, PowerVR, Xclipse…) la app lo detecta y dibuja con la CPU (`llvmpipe`): es mucho más lento y **aún no se probó en un teléfono sin Adreno**. La pantalla principal indica qué GPU se detectó. |
 | Procesador | ARM de 64 bits (`arm64-v8a`). |
 | Android | 8.0 o superior (`minSdk 26`). |
 | Espacio | ~4 GB por sistema (Ubuntu y Kali se instalan por separado). |
@@ -55,7 +55,7 @@ Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ub
 
 ### Un ajuste de Android que necesitas (Android 12 o superior)
 
-Android limita los procesos «fantasma» (hijos de una app) a unos 32 y cierra el resto; un escritorio Linux usa muchos más, y la sesión se cerraría sola. Desactiva ese límite:
+Android limita los procesos «fantasma» (hijos de una app) a unos 32 y cierra el resto; un escritorio Linux usa muchos más, y la sesión se cerraría sola. La app lo detecta y, si falta el ajuste, muestra un aviso con estos pasos. Desactiva ese límite:
 
 - **Android 14 o superior:** *Ajustes → Opciones de desarrollador → «Desactivar restricciones de procesos secundarios»*.
 - **Android 12 y 13:** por USB, con `adb`:
@@ -138,6 +138,8 @@ app/src/main/java/com/coddily/ubuntu/
   Desktop.kt         Estado, servicio en primer plano y secuencia de instalación/arranque
   Rootfs.kt          Sistemas (Ubuntu, Kali): descarga verificada, extracción, borrado seguro
   Proot.kt           Lanzador de PRoot, montajes y /proc simulados, virgl
+  Gpu.kt             Detección de la GPU Adreno (si no hay, la sesión se dibuja con la CPU)
+  LimiteProcesos.kt  Detección del límite de procesos de Android 12+ (para avisar al usuario)
   X11.kt             Arranque del servidor X integrado y valores de la pantalla
   XServerMain.java   Punto de entrada del servidor X (app_process)
 app/src/main/assets/
@@ -188,19 +190,19 @@ adb shell run-as com.coddily.ubuntu cat files/setup.log                         
 
 ## Limitaciones conocidas
 
-- **Solo GPU Adreno.** Sin ella no hay un modo de respaldo por CPU todavía.
+- **La aceleración es solo para GPU Adreno.** En otras GPU se usa la CPU (más lento); ese modo se probó forzándolo en una Adreno, no en un teléfono sin ella.
 - Firefox funciona **sin su sandbox de pestañas** (limitación de PRoot).
 - Con el driver `kgsl` como compositor, las ventanas se leen vacías; por eso GNOME usa Zink. Sin resolver.
 - PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo.
 - No hay `systemd` ni `snap`.
 - En Kali, Firefox sale en inglés; en Ubuntu XFCE, la Terminal y el gestor de archivos tienen los menús en inglés.
-- Probada solo en Android 17. En Android 12 y 13 hay que quitar el límite de procesos con `adb`.
+- Probada solo en Android 17. En Android 12 y 13 el límite de procesos solo se quita con `adb`.
 
 ## Colaborar
 
 **Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, adjunta el modelo del teléfono, la versión de Android y el registro (*Ver detalles técnicos* en la app, o `files/setup.log`).
 
-Siguientes pasos: soporte para GPU que no son Adreno (con respaldo por CPU), detectar y explicar el límite de procesos de Android dentro de la app, y probar en más dispositivos.
+Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno) y ver si otras GPU pueden usar su aceleración.
 
 ## Licencia y créditos
 
