@@ -27,7 +27,7 @@ enum class Phase { Idle, Downloading, Installing, Starting, Ready, Error }
 /** Los dos escritorios que se pueden elegir. Comparten el mismo Ubuntu; cada uno instala sus paquetes. */
 enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String) {
     Xfce("XFCE", "Ligero y rápido. Arranca en segundos.", "setup.sh", "root/.setup-done"),
-    Gnome("Ubuntu GNOME", "El escritorio original de Ubuntu, con su dock y su estilo. Más pesado: tarda 1–2 min en arrancar y va más lento.",
+    Gnome("Ubuntu GNOME", "El escritorio original de Ubuntu, con su dock, sus animaciones y su estilo. Usa más memoria que XFCE.",
         "setup-gnome.sh", "root/.setup-gnome-done");
 
     fun installed(ctx: Context) = File(Rootfs.dir(ctx), marker).exists()
@@ -107,7 +107,13 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/gpu-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo preparar la GPU (código $c): se dibujará con la CPU")
         }
-        set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME (1–2 min)…" else "Arrancando el escritorio…")
+        if (!File(root, "root/.extras-2-done").exists()) { // también llega a instalaciones ya hechas
+            set(Phase.Installing, "Instalando Firefox y el idioma…")
+            copyAsset("extras.sh", root)
+            val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
+            if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
+        }
+        set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME…" else "Arrancando el escritorio…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)
         // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
@@ -126,7 +132,11 @@ class DesktopService : Service() {
             AppLog.add(if (gpu) ">> GPU (virgl) lista" else ">> GPU no disponible: dibujo por CPU")
         }
         val pantalla = if (Desktop.x11) "x11" else "vnc"
-        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla") {
+        // Hora de Ubuntu = la del teléfono: zona horaria y formato 12/24 h
+        val tz = java.util.TimeZone.getDefault().id
+        val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
+        val idioma = java.util.Locale.getDefault().let { "${it.language}_${it.country}" } // p. ej. es_US
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }

@@ -1,8 +1,34 @@
 SESSION=${1:-xfce}
 # x11: servidor X integrado (termux-x11, lo arranca la app) + GPU nativa. vnc: modo compatible.
 PANTALLA=${2:-vnc}
-export XDG_RUNTIME_DIR=/tmp/runtime-root
-mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chmod 700 $XDG_RUNTIME_DIR
+ZONA=${3:-}   # zona horaria del teléfono, p. ej. America/Costa_Rica
+RELOJ=${4:-24h}
+
+IDIOMA=${5:-}  # idioma del teléfono, p. ej. es_US
+
+if [ -n "$ZONA" ] && [ -f "/usr/share/zoneinfo/$ZONA" ]; then
+  ln -sf "/usr/share/zoneinfo/$ZONA" /etc/localtime; echo "$ZONA" > /etc/timezone
+fi
+# Idioma del teléfono si Ubuntu lo tiene (extras.sh instala el español); si no, inglés (C.UTF-8)
+if [ -n "$IDIOMA" ] && locale -a 2>/dev/null | grep -qx "$IDIOMA.utf8"; then
+  export LANG=$IDIOMA.UTF-8 LANGUAGE=$IDIOMA:${IDIOMA%%_*}
+  # Fecha y hora con el formato del país donde está el teléfono (por su zona horaria): p. ej. es_US
+  # no tiene "a. m./p. m." y GNOME mostraba 24 h aunque el teléfono use 12 h; es_CR sí los tiene.
+  PAIS=$(awk -v z="$ZONA" '$3 == z { print $1 }' /usr/share/zoneinfo/zone.tab 2>/dev/null)
+  L=${IDIOMA%%_*}_$PAIS
+  [ -n "$PAIS" ] && locale -a | grep -qx "$L.utf8" && export LC_TIME=$L.UTF-8
+fi
+
+# El escritorio corre como usuario normal (sudo sin contraseña): GNOME, Archivos o Firefox se
+# quejan como root. En proot los permisos son simulados: es por compatibilidad, no seguridad.
+U=usuario; H=/home/$U
+id $U >/dev/null 2>&1 || useradd -m -s /bin/bash $U
+[ -d /etc/sudoers.d ] && { echo "$U ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$U; chmod 440 /etc/sudoers.d/$U; }
+export XDG_RUNTIME_DIR=/tmp/runtime-$U
+# Firefox en proot: sellar su memoria compartida falla y aborta (MOZ_RELEASE_ASSERT de mHandle); sin
+# sellos, su sandbox de contenido tampoco funciona y las pestañas se caen. Igual que proot-distro.
+export MOZ_SHM_NO_SEALS=1 MOZ_DISABLE_CONTENT_SANDBOX=1
+mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chown $U: $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
 # Grupos de Android sin nombre en Ubuntu: darles uno para que la terminal no avise
 for g in $(id -G); do grep -q "^[^:]*:[^:]*:$g:" /etc/group || echo "android_$g:x:$g:" >> /etc/group; done
 
@@ -33,13 +59,18 @@ else
 fi
 
 # Arranques automáticos que en el móvil solo gastan CPU o fallan sin hardware.
-# xscreensaver además bloquearía la pantalla y root no tiene contraseña para desbloquearla.
-mkdir -p /root/.config/autostart
+# xscreensaver además bloquearía la pantalla y el usuario no tiene contraseña para desbloquearla.
+mkdir -p $H/.config/autostart
 for a in tracker-miner-fs-3 update-notifier ubuntu-advantage-notification geoclue-demo-agent \
          spice-vdagent xscreensaver org.gnome.SettingsDaemon.Rfkill org.gnome.SettingsDaemon.Power \
          org.gnome.SettingsDaemon.UsbProtection org.gnome.SettingsDaemon.Wwan; do
-  printf '[Desktop Entry]\nType=Application\nHidden=true\n' > /root/.config/autostart/$a.desktop
+  printf '[Desktop Entry]\nType=Application\nHidden=true\n' > $H/.config/autostart/$a.desktop
 done
+# Navegador de XFCE (ícono del panel): Firefox, si el usuario no eligió otro
+if command -v firefox >/dev/null && [ ! -f $H/.config/xfce4/helpers.rc ]; then
+  mkdir -p $H/.config/xfce4; echo WebBrowser=firefox > $H/.config/xfce4/helpers.rc
+fi
+chown -R $U: $H/.config
 
 # `gpu <programa>`: lanza un programa con la GPU del teléfono.
 # x11: driver GL nativo de la Adreno (kgsl), algo más directo que Zink, que es lo que usa GNOME.
@@ -60,8 +91,13 @@ if [ "$SESSION" = gnome ]; then
     '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
     '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
     '[org.gnome.desktop.search-providers]' 'disable-external=true' \
-    '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" > /tmp/override
+    '[org.gnome.desktop.lockdown]' 'disable-lock-screen=true' \
+    '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" \
+    '[org.gnome.shell:ubuntu]' "favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Terminal.desktop']" > /tmp/override
   cmp -s /tmp/override $O || { mv /tmp/override $O; glib-compile-schemas /usr/share/glib-2.0/schemas; }
+  # Reloj 12/24 h como el teléfono. Va como ajuste del usuario, no en el override: en español el valor
+  # por defecto viene traducido a '24h' y le gana al override.
+  runuser -u $U -- env HOME=$H dbus-run-session -- gsettings set org.gnome.desktop.interface clock-format "$RELOJ"
   # Sin systemd: que GNOME no busque logind ni sesiones de systemd
   rm -rf /run/systemd/seats
   # rfkill y power no tienen hardware que manejar en proot y tumbarían la sesión
@@ -89,13 +125,13 @@ if [ "$SESSION" = gnome ]; then
   fi
   # Variables de prueba sin recompilar la app
   if [ -f /root/.session-env ]; then . /root/.session-env; echo ">> variables de prueba: $(tr '\n' ' ' < /root/.session-env)"; fi
-  dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
+  cd $H; runuser -u $U -- dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
 else
   # Sin compositor: por VNC no aporta nada y cuesta CPU; con termux-x11 deja la pantalla negra
   sed -i 's/^use_compositing=true/use_compositing=false/' /usr/share/xfwm4/defaults
   sed -i 's/"use_compositing" type="bool" value="true"/"use_compositing" type="bool" value="false"/' \
-    /root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
-  dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
+    $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
+  cd $H; runuser -u $U -- dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
 fi
 
 echo ">> sesión lanzada"
