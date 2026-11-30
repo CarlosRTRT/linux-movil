@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El símbolo de terminal (>_), grande y blanco. Cabe en la zona segura de 66 dp de los íconos adaptables. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- > -->
+    <path
+        android:pathData="M33,36 L53,52 L33,68"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="8.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- _ -->
+    <path
+        android:pathData="M57,69 L75,69"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="8.5"
+        android:strokeLineCap="round" />
+</vector>

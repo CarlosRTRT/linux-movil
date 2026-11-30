@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- La notificación de la pantalla del escritorio (termux-x11) usa este nombre: aquí se reemplaza
+         su «X» por nuestro ícono sin tocar el submódulo. -->
+    <drawable name="ic_x11_icon">@drawable/ic_stat_desktop</drawable>
+</resources>
