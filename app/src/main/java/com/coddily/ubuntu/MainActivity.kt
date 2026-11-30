@@ -2,9 +2,12 @@ package com.coddily.ubuntu
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -70,6 +73,14 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) else start()
     }
 
+    /** ¿Falta quitar el límite de procesos de Android? Se vuelve a mirar al volver a la app (tras cambiar el ajuste). */
+    private var avisoProcesos by mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        avisoProcesos = LimiteProcesos.activo(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(filesDir)
@@ -99,6 +110,11 @@ class MainActivity : ComponentActivity() {
     private fun debugHook(intent: android.content.Intent) {
         if (!BuildConfig.DEBUG) return
         intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
+        if (intent.hasExtra("cpu")) Gpu.forzarCpu = intent.getBooleanExtra("cpu", false) // probar el modo sin GPU
+        if (intent.hasExtra("limite")) { // probar el aviso del límite de procesos
+            LimiteProcesos.forzarAviso = intent.getBooleanExtra("limite", false)
+            avisoProcesos = LimiteProcesos.activo(this)
+        }
         if (intent.getStringExtra("do") == "start") start()
         intent.getStringExtra("host")?.let { cmd -> // comando del lado Android, como la app
             thread {
@@ -159,7 +175,20 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(28.dp))
 
             StatusCard(phase, installed)
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (Gpu.usar()) "GPU: ${Gpu.nombre()} · aceleración activada"
+                else "GPU: ${Gpu.nombre()} · sin aceleración, se dibuja con la CPU (más lento)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+
+            if (avisoProcesos) {
+                AvisoProcesos()
+                Spacer(Modifier.height(20.dp))
+            }
 
             if (!busy && phase != Phase.Ready) {
                 Text("Escritorio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -305,6 +334,48 @@ class MainActivity : ComponentActivity() {
         Surface(color = Orange.copy(alpha = 0.10f), contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
             Text(text, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
+    /** Falta quitar el límite de procesos de Android: sin eso la sesión se cierra sola. */
+    @Composable
+    private fun AvisoProcesos() {
+        Surface(color = Orange.copy(alpha = 0.16f), contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Orange), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Falta un ajuste de Android", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("Android cierra los procesos que crea una app cuando pasan de unos 32, y un escritorio Linux usa " +
+                    "muchos más: la sesión se cerraría sola. Hay que quitar ese límite, una sola vez.",
+                    style = MaterialTheme.typography.bodyMedium)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    Text("Ajustes → Opciones de desarrollador → «Desactivar restricciones de procesos secundarios».",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = ::abrirOpcionesDeDesarrollador, shape = RoundedCornerShape(12.dp)) {
+                        Text("Abrir opciones de desarrollador")
+                    }
+                    Text("¿No ves ese menú? En Ajustes → Acerca del teléfono → Información de software, toca 7 veces " +
+                        "«Número de compilación».", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text("En tu versión de Android solo se puede cambiar desde un PC, con el teléfono conectado por USB " +
+                        "y la depuración USB activada (adb):", style = MaterialTheme.typography.bodyMedium)
+                    Surface(color = Color(0xFF0E0E11), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text("adb shell device_config put activity_manager max_phantom_processes 2147483647\n" +
+                            "adb shell settings put global settings_enable_monitor_phantom_procs false",
+                            Modifier.padding(10.dp), fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFFC8C8D0))
+                    }
+                }
+                Text("Al volver aquí, este aviso desaparece solo.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    private fun abrirOpcionesDeDesarrollador() {
+        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }.onFailure {
+            Toast.makeText(this, "Activa primero las opciones de desarrollador (toca 7 veces «Número de compilación»)",
+                Toast.LENGTH_LONG).show()
         }
     }
 
