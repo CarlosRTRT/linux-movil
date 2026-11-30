@@ -6,7 +6,7 @@
 
 La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
 
-> **Estado: versión 0.1.0, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **Solo funciona con GPU Adreno** (procesadores Snapdragon). Ver [Compatibilidad](#compatibilidad).
+> **Estado: versión 0.1.1, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **Solo funciona con GPU Adreno** (procesadores Snapdragon). Ver [Compatibilidad](#compatibilidad).
 
 <details>
 <summary><b>English summary</b></summary>
@@ -66,7 +66,7 @@ Android limita los procesos «fantasma» (hijos de una app) a unos 32 y cierra e
 
 ## Instalación
 
-1. Descarga `ubuntu-movil-0.1.0.apk` de [Releases](https://github.com/CarlosRTRT/linux-movil/releases) e instálalo (permite instalar apps de origen desconocido).
+1. Descarga el APK más reciente (`ubuntu-movil-X.Y.Z.apk`) de [Releases](https://github.com/CarlosRTRT/linux-movil/releases) e instálalo (permite instalar apps de origen desconocido).
 2. Abre la app, elige el escritorio y pulsa **Instalar y empezar**. La primera vez tarda de 5 a 20 minutos; usa Wi-Fi.
 3. En el escritorio: toca para hacer clic, mantén pulsado para el clic derecho, **atrás** abre el teclado y **tres dedos hacia abajo** muestran la barra de teclas (Esc, Ctrl, Alt…).
 4. Para volver a la app usa el botón de inicio o recientes. Para apagar todo, **Detener** en la app o en la notificación.
