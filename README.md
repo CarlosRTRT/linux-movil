@@ -6,7 +6,7 @@
 
 La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
 
-> **Estado: versión 0.1.1, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad).
+> **Estado: versión 0.1.2, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad).
 
 <details>
 <summary><b>English summary</b></summary>
