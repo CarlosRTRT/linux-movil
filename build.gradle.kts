@@ -11,8 +11,12 @@ fileTree("third_party/patches/termux-x11").files.sorted().forEach { patch ->
         commandLine("git", "-C", "third_party/termux-x11", *args, patch.absolutePath)
         isIgnoreExitValue = true
     }.result.get().exitValue
-    if (git("apply", "--reverse", "--check") != 0)
-        check(git("apply") == 0) { "No se pudo aplicar ${patch.name} a termux-x11" }
+    when {
+        git("apply", "--reverse", "--check") == 0 -> {} // ya aplicado
+        git("apply", "--check") == 0 -> check(git("apply") == 0) { "No se pudo aplicar ${patch.name}" }
+        // Submódulo con cambios en curso (se está editando el parche): se compila tal cual
+        else -> logger.warn("termux-x11 tiene cambios que no coinciden con ${patch.name}; regenera el parche")
+    }
 }
 
 // termux-x11 compila su servidor X para todas las ABIs; aquí solo necesitamos arm64
