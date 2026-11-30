@@ -46,6 +46,7 @@ object X11 {
             put("CLASSPATH", dexOnlyApk(ctx).path)
             put("TMPDIR", File(rootfs, "tmp").path)
             put("XLORIE_LIB", File(ctx.applicationInfo.nativeLibraryDir, "libXlorie.so").path)
+            if (File(rootfs, "root/.x11-debug").exists()) put("TERMUX_X11_DEBUG", "1")
         }
         return pb.start()
     }

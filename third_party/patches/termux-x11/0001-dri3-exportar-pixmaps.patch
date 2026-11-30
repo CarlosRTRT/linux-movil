@@ -1,0 +1,148 @@
+diff --git a/lorie/src/main/cpp/lorie/InitOutput.c b/lorie/src/main/cpp/lorie/InitOutput.c
+index cdae2e4..24e7216 100644
+--- a/lorie/src/main/cpp/lorie/InitOutput.c
++++ b/lorie/src/main/cpp/lorie/InitOutput.c
+@@ -105,7 +105,7 @@ static char *documentTag = NULL;
+ 
+ typedef struct {
+     LorieBuffer *buffer;
+-    bool flipped, wasLocked, imported;
++    bool flipped, wasLocked, imported, exported;
+     void *locked;
+     void *mem;
+ } LoriePixmapPriv;
+@@ -1052,11 +1052,15 @@ Bool loriePrepareAccess(PixmapPtr pPix, int index) {
+         priv->wasLocked = TRUE;
+ 
+     pPix->devPrivate.ptr = priv->locked ?: priv->mem;
++    if (priv->exported)
++        LorieBuffer_syncCpuAccess(priv->buffer, true);
+     return TRUE;
+ }
+ 
+ void lorieFinishAccess(PixmapPtr pPix, int index) {
+     LoriePixmapPriv *priv = exaGetPixmapDriverPrivate(pPix);
++    if (priv->exported)
++        LorieBuffer_syncCpuAccess(priv->buffer, false);
+ 
+     if (!priv->wasLocked) {
+         LorieBuffer_unlock(priv->buffer);
+@@ -1175,9 +1179,24 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
+     return TRUE;
+ }
+ 
++// Ubuntu Móvil: los compositores (mutter, kwin, xfwm4 con GL) piden por DRI3 la imagen de cada ventana
++// para usarla como textura. Sin esto les llegaba vacía. El pixmap pasa a memoria dma-heap que Mesa importa.
++static int lorieFdsFromPixmap(__unused ScreenPtr screen, PixmapPtr pixmap, int *fds, uint32_t *strides,
++                              uint32_t *offsets, uint64_t *modifier) {
++    LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap);
++    LorieBuffer *buffer = priv && priv->imported ? priv->buffer : lorieEnsureGpuSampleable(pixmap, LORIEBUFFER_FD);
++    if (!buffer || (fds[0] = LorieBuffer_exportFd(buffer, &strides[0], &offsets[0])) < 0)
++        return 0;
++    priv->exported = !priv->imported;
++    *modifier = DRM_FORMAT_MOD_LINEAR;
++    if (lorieServerDebugEnabled)
++        log(INFO, "DRI3: exported pixmap %ux%u stride %u", pixmap->drawable.width, pixmap->drawable.height, strides[0]);
++    return 1;
++}
++
+ static dri3_screen_info_rec lorieDri3Info = {
+         .version = 2,
+-        .fds_from_pixmap = FalseNoop,
++        .fds_from_pixmap = lorieFdsFromPixmap,
+         .pixmap_from_fds = loriePixmapFromFds,
+         .get_formats = lorieGetFormats,
+         .get_modifiers = lorieGetModifiers,
+diff --git a/lorie/src/main/cpp/lorie/buffer.c b/lorie/src/main/cpp/lorie/buffer.c
+index 4b4c43c..5acc8b3 100644
+--- a/lorie/src/main/cpp/lorie/buffer.c
++++ b/lorie/src/main/cpp/lorie/buffer.c
+@@ -13,6 +13,9 @@
+ #include <pixman.h>
+ #include <stdbool.h>
+ #include <linux/memfd.h>
++#include <linux/dma-buf.h>
++#include <linux/dma-heap.h>
++#include <fcntl.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+ #include <sys/socket.h>
+@@ -73,6 +76,33 @@ static inline size_t alignToPage(size_t size) {
+     return (size + page_size - 1) & ~(page_size - 1);
+ }
+ 
++// Ubuntu Móvil: memoria que la GPU (Mesa/KGSL) puede importar como dmabuf, para exportar pixmaps
++// por DRI3 (fds_from_pixmap) a los compositores. Idea tomada de udroid-app (MIT), parche 0015.
++static int createDmaHeapRegion(size_t size) {
++    struct dma_heap_allocation_data a = { .len = size, .fd_flags = O_RDWR | O_CLOEXEC };
++    int heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
++    if (heap < 0)
++        return -1;
++    int r = ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &a);
++    close(heap);
++    return r == 0 ? (int) a.fd : -1;
++}
++
++__LIBC_HIDDEN__ void LorieBuffer_syncCpuAccess(LorieBuffer* buffer, bool start) {
++    if (!buffer || buffer->desc.type != LORIEBUFFER_FD || buffer->fd < 0)
++        return;
++    struct dma_buf_sync s = { .flags = (start ? DMA_BUF_SYNC_START : DMA_BUF_SYNC_END) | DMA_BUF_SYNC_RW };
++    ioctl(buffer->fd, DMA_BUF_IOCTL_SYNC, &s); // en memfd falla con ENOTTY: no hace falta
++}
++
++__LIBC_HIDDEN__ int LorieBuffer_exportFd(LorieBuffer* buffer, uint32_t* stride, uint32_t* offset) {
++    if (!buffer || buffer->desc.type != LORIEBUFFER_FD || buffer->fd < 0)
++        return -1;
++    *stride = buffer->desc.stride * 4;
++    *offset = (uint32_t) buffer->offset;
++    return fcntl(buffer->fd, F_DUPFD_CLOEXEC, 0);
++}
++
+ #pragma clang diagnostic push
+ #pragma ide diagnostic ignored "UnreachableCallsOfFunction"
+ int LorieBuffer_createRegion(char const* name, size_t size) {
+@@ -215,8 +245,11 @@ __LIBC_HIDDEN__ void LorieBuffer_convert(LorieBuffer* buffer, int8_t type, int8_
+         return;
+ 
+     if (type == LORIEBUFFER_FD) {
+-        size_t size = alignToPage(buffer->desc.stride * buffer->desc.height * sizeof(uint32_t));
+-        int fd = LorieBuffer_createRegion("LorieBuffer", size);
++        int32_t stride = (buffer->desc.width + 15) & ~15; // filas alineadas a 64 bytes, como pide la Adreno
++        size_t size = alignToPage(stride * buffer->desc.height * sizeof(uint32_t));
++        int fd = createDmaHeapRegion(size);
++        if (fd < 0)
++            fd = LorieBuffer_createRegion("LorieBuffer", size);
+         if (fd < 0)
+             return;
+ 
+@@ -226,8 +259,13 @@ __LIBC_HIDDEN__ void LorieBuffer_convert(LorieBuffer* buffer, int8_t type, int8_
+             return;
+         }
+ 
+-        pixman_blt(buffer->desc.data, data, buffer->desc.stride, buffer->desc.stride, 32, 32, 0, 0, 0, 0, buffer->desc.width, buffer->desc.height);
++        struct dma_buf_sync s = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE };
++        ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
++        pixman_blt(buffer->desc.data, data, buffer->desc.stride, stride, 32, 32, 0, 0, 0, 0, buffer->desc.width, buffer->desc.height);
++        s.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
++        ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
+ 
++        buffer->desc.stride = stride;
+         buffer->desc.type = type;
+         buffer->desc.format = format;
+         buffer->fd = fd;
+diff --git a/lorie/src/main/cpp/lorie/buffer.h b/lorie/src/main/cpp/lorie/buffer.h
+index bae050a..91dd622 100644
+--- a/lorie/src/main/cpp/lorie/buffer.h
++++ b/lorie/src/main/cpp/lorie/buffer.h
+@@ -116,6 +116,11 @@ STATIC_INLINE void LorieBuffer_release(LorieBuffer* _Nullable buffer) {
+  */
+ const LorieBuffer_Desc* _Nonnull LorieBuffer_description(LorieBuffer* _Nullable buffer);
+ 
++/** Ubuntu Móvil: exporta el fd (dmabuf) de un buffer LORIEBUFFER_FD para DRI3; -1 si no se puede. */
++int LorieBuffer_exportFd(LorieBuffer* _Nullable buffer, uint32_t* _Nonnull stride, uint32_t* _Nonnull offset);
++/** Ubuntu Móvil: sincroniza la caché de la CPU con la GPU alrededor de un acceso de la CPU a un dmabuf. */
++void LorieBuffer_syncCpuAccess(LorieBuffer* _Nullable buffer, bool start);
++
+ /**
+  * Lock the AHardwareBuffer for direct CPU access.
+  * See AHardwareBuffer_lock() description for details

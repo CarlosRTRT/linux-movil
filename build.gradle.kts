@@ -5,6 +5,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.3.21" apply false
 }
 
+// Nuestros cambios a termux-x11 (submódulo oficial) viven como parches: se aplican si aún no lo están
+fileTree("third_party/patches/termux-x11").files.sorted().forEach { patch ->
+    fun git(vararg args: String) = providers.exec {
+        commandLine("git", "-C", "third_party/termux-x11", *args, patch.absolutePath)
+        isIgnoreExitValue = true
+    }.result.get().exitValue
+    if (git("apply", "--reverse", "--check") != 0)
+        check(git("apply") == 0) { "No se pudo aplicar ${patch.name} a termux-x11" }
+}
+
 // termux-x11 compila su servidor X para todas las ABIs; aquí solo necesitamos arm64
 subprojects {
     // termux-x11 pide lifecycle 2.11, que exige AGP 9.1+/compileSdk 37; con 2.10 le basta
