@@ -8,8 +8,13 @@ if [ -n "$ZONA" ] && [ -f "/usr/share/zoneinfo/$ZONA" ]; then
   ln -sf "/usr/share/zoneinfo/$ZONA" /etc/localtime; echo "$ZONA" > /etc/timezone
 fi
 
-export XDG_RUNTIME_DIR=/tmp/runtime-root
-mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chmod 700 $XDG_RUNTIME_DIR
+# El escritorio corre como usuario normal (sudo sin contraseña): GNOME, Archivos o Firefox se
+# quejan como root. En proot los permisos son simulados: es por compatibilidad, no seguridad.
+U=usuario; H=/home/$U
+id $U >/dev/null 2>&1 || useradd -m -s /bin/bash $U
+[ -d /etc/sudoers.d ] && { echo "$U ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$U; chmod 440 /etc/sudoers.d/$U; }
+export XDG_RUNTIME_DIR=/tmp/runtime-$U
+mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chown $U: $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
 # Grupos de Android sin nombre en Ubuntu: darles uno para que la terminal no avise
 for g in $(id -G); do grep -q "^[^:]*:[^:]*:$g:" /etc/group || echo "android_$g:x:$g:" >> /etc/group; done
 
@@ -40,13 +45,14 @@ else
 fi
 
 # Arranques automáticos que en el móvil solo gastan CPU o fallan sin hardware.
-# xscreensaver además bloquearía la pantalla y root no tiene contraseña para desbloquearla.
-mkdir -p /root/.config/autostart
+# xscreensaver además bloquearía la pantalla y el usuario no tiene contraseña para desbloquearla.
+mkdir -p $H/.config/autostart
 for a in tracker-miner-fs-3 update-notifier ubuntu-advantage-notification geoclue-demo-agent \
          spice-vdagent xscreensaver org.gnome.SettingsDaemon.Rfkill org.gnome.SettingsDaemon.Power \
          org.gnome.SettingsDaemon.UsbProtection org.gnome.SettingsDaemon.Wwan; do
-  printf '[Desktop Entry]\nType=Application\nHidden=true\n' > /root/.config/autostart/$a.desktop
+  printf '[Desktop Entry]\nType=Application\nHidden=true\n' > $H/.config/autostart/$a.desktop
 done
+chown -R $U: $H/.config
 
 # `gpu <programa>`: lanza un programa con la GPU del teléfono.
 # x11: driver GL nativo de la Adreno (kgsl), algo más directo que Zink, que es lo que usa GNOME.
@@ -67,6 +73,7 @@ if [ "$SESSION" = gnome ]; then
     '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
     '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
     '[org.gnome.desktop.search-providers]' 'disable-external=true' \
+    '[org.gnome.desktop.lockdown]' 'disable-lock-screen=true' \
     '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" > /tmp/override
   cmp -s /tmp/override $O || { mv /tmp/override $O; glib-compile-schemas /usr/share/glib-2.0/schemas; }
   # Sin systemd: que GNOME no busque logind ni sesiones de systemd
@@ -96,13 +103,13 @@ if [ "$SESSION" = gnome ]; then
   fi
   # Variables de prueba sin recompilar la app
   if [ -f /root/.session-env ]; then . /root/.session-env; echo ">> variables de prueba: $(tr '\n' ' ' < /root/.session-env)"; fi
-  dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
+  cd $H; runuser -u $U -- dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
 else
   # Sin compositor: por VNC no aporta nada y cuesta CPU; con termux-x11 deja la pantalla negra
   sed -i 's/^use_compositing=true/use_compositing=false/' /usr/share/xfwm4/defaults
   sed -i 's/"use_compositing" type="bool" value="true"/"use_compositing" type="bool" value="false"/' \
-    /root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
-  dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
+    $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
+  cd $H; runuser -u $U -- dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
 fi
 
 echo ">> sesión lanzada"
