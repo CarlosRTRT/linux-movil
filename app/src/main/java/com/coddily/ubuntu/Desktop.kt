@@ -107,6 +107,12 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/gpu-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo preparar la GPU (código $c): se dibujará con la CPU")
         }
+        if (!File(root, "root/.extras-1-done").exists()) { // también llega a instalaciones ya hechas
+            set(Phase.Installing, "Instalando Firefox…")
+            copyAsset("extras.sh", root)
+            val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
+            if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
+        }
         set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME (1–2 min)…" else "Arrancando el escritorio…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)

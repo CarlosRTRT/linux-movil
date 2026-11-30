@@ -14,6 +14,9 @@ U=usuario; H=/home/$U
 id $U >/dev/null 2>&1 || useradd -m -s /bin/bash $U
 [ -d /etc/sudoers.d ] && { echo "$U ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$U; chmod 440 /etc/sudoers.d/$U; }
 export XDG_RUNTIME_DIR=/tmp/runtime-$U
+# Firefox en proot: sellar su memoria compartida falla y aborta (MOZ_RELEASE_ASSERT de mHandle); sin
+# sellos, su sandbox de contenido tampoco funciona y las pestañas se caen. Igual que proot-distro.
+export MOZ_SHM_NO_SEALS=1 MOZ_DISABLE_CONTENT_SANDBOX=1
 mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chown $U: $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
 # Grupos de Android sin nombre en Ubuntu: darles uno para que la terminal no avise
 for g in $(id -G); do grep -q "^[^:]*:[^:]*:$g:" /etc/group || echo "android_$g:x:$g:" >> /etc/group; done
@@ -52,6 +55,10 @@ for a in tracker-miner-fs-3 update-notifier ubuntu-advantage-notification geoclu
          org.gnome.SettingsDaemon.UsbProtection org.gnome.SettingsDaemon.Wwan; do
   printf '[Desktop Entry]\nType=Application\nHidden=true\n' > $H/.config/autostart/$a.desktop
 done
+# Navegador de XFCE (ícono del panel): Firefox, si el usuario no eligió otro
+if command -v firefox >/dev/null && [ ! -f $H/.config/xfce4/helpers.rc ]; then
+  mkdir -p $H/.config/xfce4; echo WebBrowser=firefox > $H/.config/xfce4/helpers.rc
+fi
 chown -R $U: $H/.config
 
 # `gpu <programa>`: lanza un programa con la GPU del teléfono.
@@ -74,7 +81,8 @@ if [ "$SESSION" = gnome ]; then
     '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
     '[org.gnome.desktop.search-providers]' 'disable-external=true' \
     '[org.gnome.desktop.lockdown]' 'disable-lock-screen=true' \
-    '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" > /tmp/override
+    '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" \
+    '[org.gnome.shell:ubuntu]' "favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Terminal.desktop']" > /tmp/override
   cmp -s /tmp/override $O || { mv /tmp/override $O; glib-compile-schemas /usr/share/glib-2.0/schemas; }
   # Sin systemd: que GNOME no busque logind ni sesiones de systemd
   rm -rf /run/systemd/seats
