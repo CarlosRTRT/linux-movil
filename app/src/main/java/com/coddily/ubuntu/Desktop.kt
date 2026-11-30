@@ -22,7 +22,10 @@ import java.security.SecureRandom
 import kotlin.concurrent.thread
 import kotlin.random.asKotlinRandom
 
-enum class Phase { Idle, Downloading, Installing, Starting, Ready, Error }
+enum class Phase {
+    Idle, Downloading, Installing, Starting, Ready, Error, Wiping;
+    val busy get() = this == Downloading || this == Installing || this == Starting || this == Wiping
+}
 
 /** Escritorios que se pueden elegir. Los de Ubuntu comparten su sistema; Kali tiene el suyo. */
 enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String, val distro: Distro) {

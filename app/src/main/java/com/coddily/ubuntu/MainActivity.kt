@@ -121,6 +121,18 @@ class MainActivity : ComponentActivity() {
 
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
 
+    /** Empezar de cero: borra el sistema; la próxima vez se reinstala. Con el escritorio parado. */
+    private fun wipe(d: Distro) {
+        Desktop.phase = Phase.Wiping; Desktop.detail = "Borrando ${d.title}…"; Desktop.progress = null
+        thread {
+            AppLog.add(">> Borrando ${d.title} para empezar de cero")
+            Desktop.killAll() // por si quedó algún proceso usando sus archivos
+            runCatching { Rootfs.wipe(d.dir(this)) }.onFailure { AppLog.add("ERROR al borrar: $it") }
+            AppLog.add(if (d.dir(this).exists()) ">> Quedaron archivos sin borrar; reintenta" else ">> ${d.title} borrado")
+            Desktop.phase = Phase.Idle; Desktop.detail = ""
+        }
+    }
+
     private fun choose(f: Flavor) {
         Desktop.flavor = f
         prefs.edit().putString("flavor", f.name).apply()
@@ -129,9 +141,12 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Home(onPrimary: () -> Unit, onStop: () -> Unit) {
         val phase = Desktop.phase
-        val busy = phase == Phase.Downloading || phase == Phase.Installing || phase == Phase.Starting
+        val busy = phase.busy
         val installed = remember(phase, Desktop.flavor) { Desktop.flavor.installed(this) }
+        val distro = Desktop.flavor.distro
+        val distroInstalled = remember(phase, Desktop.flavor) { distro.installed(this) }
         var details by remember { mutableStateOf(false) }
+        var confirmWipe by remember { mutableStateOf(false) }
 
         Column(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -169,11 +184,28 @@ class MainActivity : ComponentActivity() {
                     else -> "Instalar y empezar"
                 }, style = MaterialTheme.typography.titleMedium)
             }
-            if (busy || phase == Phase.Ready) {
+            if ((busy && phase != Phase.Wiping) || phase == Phase.Ready) {
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(16.dp)) { Text("Detener") }
             }
+            if (!busy && phase != Phase.Ready && distroInstalled) {
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = { confirmWipe = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Empezar de cero (borrar ${distro.title})", color = Red)
+                }
+            }
+            if (confirmWipe) AlertDialog(
+                onDismissRequest = { confirmWipe = false },
+                title = { Text("¿Borrar ${distro.title}?") },
+                text = {
+                    Text("Se borra todo ${distro.title}: los programas instalados y los archivos que guardaste dentro. " +
+                        "No se puede deshacer. La próxima vez que lo inicies se descargará e instalará de nuevo." +
+                        if (distro == Distro.Ubuntu) "\n\nAfecta a Ubuntu XFCE y Ubuntu GNOME, que comparten sistema." else "")
+                },
+                confirmButton = { TextButton(onClick = { confirmWipe = false; wipe(distro) }) { Text("Borrar", color = Red) } },
+                dismissButton = { TextButton(onClick = { confirmWipe = false }) { Text("Cancelar") } },
+            )
 
             if (!installed) {
                 Spacer(Modifier.height(20.dp))
@@ -214,6 +246,7 @@ class MainActivity : ComponentActivity() {
             Phase.Downloading -> "Descargando ${Desktop.flavor.distro.title}" to Orange
             Phase.Installing -> "Instalando el escritorio" to Orange
             Phase.Starting -> "Arrancando" to Orange
+            Phase.Wiping -> "Borrando" to Red
             Phase.Ready -> "En marcha" to Green
             Phase.Error -> "Algo salió mal" to Red
         }
@@ -233,7 +266,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 Text(detail, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                if (phase == Phase.Downloading || phase == Phase.Installing || phase == Phase.Starting) {
+                if (phase.busy) {
                     Spacer(Modifier.height(16.dp))
                     val p = Desktop.progress
                     if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
