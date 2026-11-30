@@ -11,6 +11,10 @@ if [ "$PANTALLA" = x11 ]; then
   [ -S /tmp/.X11-unix/X0 ] || { echo "ERROR: el servidor X no está en marcha"; exit 1; }
   # Driver OpenGL nativo de la Adreno (Mesa freedreno/KGSL); sin él, Mesa elige solo (zink o CPU)
   if [ -f /root/.gpu-done ]; then export MESA_LOADER_DRIVER_OVERRIDE=kgsl; echo ">> GPU Adreno activa"; fi
+  # Vulkan (y Zink, que GNOME usa) presenta en modo FIFO esperando que el servidor confirme cada cuadro;
+  # a veces esa confirmación no llega y GNOME se congela. En "immediate" no espera. termux-x11 ya
+  # compone la pantalla, así que no hay tearing visible.
+  export MESA_VK_WSI_PRESENT_MODE=immediate
   # Adreno 740: con la compresión UBWC el servidor X lee cuadros que parpadean (problema conocido,
   # lfdevs/mesa-for-android-container#99). Sin ella va estable y al mismo ritmo (S23: 270 FPS).
   case "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in
