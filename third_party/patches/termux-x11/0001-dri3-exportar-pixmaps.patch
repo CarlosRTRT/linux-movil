@@ -1,5 +1,5 @@
 diff --git a/lorie/src/main/cpp/lorie/InitOutput.c b/lorie/src/main/cpp/lorie/InitOutput.c
-index cdae2e4..24e7216 100644
+index cdae2e4..9922c05 100644
 --- a/lorie/src/main/cpp/lorie/InitOutput.c
 +++ b/lorie/src/main/cpp/lorie/InitOutput.c
 @@ -105,7 +105,7 @@ static char *documentTag = NULL;
@@ -11,23 +11,26 @@ index cdae2e4..24e7216 100644
      void *locked;
      void *mem;
  } LoriePixmapPriv;
-@@ -1052,11 +1052,15 @@ Bool loriePrepareAccess(PixmapPtr pPix, int index) {
+@@ -1052,11 +1052,18 @@ Bool loriePrepareAccess(PixmapPtr pPix, int index) {
          priv->wasLocked = TRUE;
  
      pPix->devPrivate.ptr = priv->locked ?: priv->mem;
-+    if (priv->exported)
++    // dmabufs compartidos con la GPU: los importados (lo que dibujan las apps con Mesa) y los exportados
++    // (ventanas que lee el compositor). Sin esto la CPU puede leer ceros viejos de su caché: al
++    // redimensionar, las ventanas quedaban transparentes salvo lo que se volvía a pintar.
++    if (priv->exported || priv->imported)
 +        LorieBuffer_syncCpuAccess(priv->buffer, true);
      return TRUE;
  }
  
  void lorieFinishAccess(PixmapPtr pPix, int index) {
      LoriePixmapPriv *priv = exaGetPixmapDriverPrivate(pPix);
-+    if (priv->exported)
++    if (priv->exported || priv->imported)
 +        LorieBuffer_syncCpuAccess(priv->buffer, false);
  
      if (!priv->wasLocked) {
          LorieBuffer_unlock(priv->buffer);
-@@ -1175,9 +1179,24 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
+@@ -1175,9 +1182,24 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
      return TRUE;
  }
  
