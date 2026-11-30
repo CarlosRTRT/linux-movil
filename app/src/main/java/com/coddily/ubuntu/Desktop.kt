@@ -40,6 +40,8 @@ object Desktop {
     var progress by mutableStateOf<Float?>(null) // null = progreso indeterminado
     var detail by mutableStateOf("")
     var password = ""
+    /** true: la sesión usa el servidor X integrado (se ve con X11.show); false: VNC en el WebView */
+    @Volatile var x11 = false
 
     fun url() = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&quality=7&compression=0&reconnect=true&show_dot=true&password=$password"
 
@@ -60,6 +62,7 @@ object Desktop {
 /** Servicio en primer plano: instala lo que falte y mantiene vivo el escritorio. */
 class DesktopService : Service() {
     private var worker: Thread? = null
+    @Volatile private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,8 +101,19 @@ class DesktopService : Service() {
             val code = proot.shell(root, "bash /root/${flavor.setup}") { AppLog.add(it); Desktop.detail = it.take(80) }
             check(code == 0) { "La instalación falló (código $code). Revisa los detalles." }
         }
+        if (!File(root, "root/.gpu-done").exists()) {
+            set(Phase.Installing, "Preparando la GPU…")
+            copyAsset("gpu-setup.sh", root)
+            val c = proot.shell(root, "bash /root/gpu-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
+            if (c != 0) AppLog.add(">> No se pudo preparar la GPU (código $c): se dibujará con la CPU")
+        }
         set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME (1–2 min)…" else "Arrancando el escritorio…")
         copyAsset("start.sh", root)
+        copyAsset("gpu-select.so", root)
+        // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
+        Desktop.x11 = runCatching { X11.start(this, root, File(filesDir, "x11.log")); X11.awaitReady(root) }
+            .onFailure { AppLog.add("ERROR X11: $it") }.getOrDefault(false)
+        AppLog.add(if (Desktop.x11) ">> Servidor X integrado listo" else ">> Servidor X no arrancó: modo compatible (VNC)")
         Desktop.password = (1..8).map { "abcdefghjkmnpqrstuvwxyz23456789".random(SecureRandom().asKotlinRandom()) }.joinToString("")
         File(root, "root/.vnc").mkdirs()
         File(root, "root/.vnc/pass.txt").writeText(Desktop.password + "\n")
@@ -107,11 +121,18 @@ class DesktopService : Service() {
         val dm = resources.displayMetrics
         val w = (900 * maxOf(dm.widthPixels, dm.heightPixels) / minOf(dm.widthPixels, dm.heightPixels)) and 1.inv()
         File(root, "root/.vnc/geometry").writeText("${w}x900")
-        proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()}") {
+        if (!Desktop.x11) { // en VNC la GPU solo llega a apps 3D vía virgl (comando gpu)
+            val gpu = runCatching { proot.startVirgl(root, File(filesDir, "virgl.log")) }.getOrDefault(false)
+            AppLog.add(if (gpu) ">> GPU (virgl) lista" else ">> GPU no disponible: dibujo por CPU")
+        }
+        val pantalla = if (Desktop.x11) "x11" else "vnc"
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }
-        if (Desktop.phase == Phase.Ready) Desktop.phase = Phase.Idle // terminó solo
+        if (stopped) return // lo detuvo el usuario
+        check(Desktop.phase == Phase.Ready) { "El escritorio no arrancó (código $code). Revisa los detalles." }
+        Desktop.phase = Phase.Idle // la sesión terminó sola (p. ej. cerrar sesión)
     }
 
     private fun copyAsset(name: String, root: File) =
@@ -131,6 +152,7 @@ class DesktopService : Service() {
     }
 
     override fun onDestroy() {
+        stopped = true
         Desktop.killAll()
         if (Desktop.phase != Phase.Error) Desktop.phase = Phase.Idle
         Desktop.progress = null

@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -74,27 +75,44 @@ class MainActivity : ComponentActivity() {
         AppLog.init(filesDir)
         if (Desktop.phase == Phase.Idle) // no cambiar de escritorio con uno en marcha
             Desktop.flavor = runCatching { Flavor.valueOf(prefs.getString("flavor", null)!!) }.getOrDefault(Flavor.Xfce)
-        if (BuildConfig.DEBUG) { // gancho de pruebas: adb shell am start ... --es flavor Gnome --es do start | --es sh "cmd"
-            intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
-            if (intent.getStringExtra("do") == "start") start()
-            intent.getStringExtra("sh")?.let { script ->
-                thread {
-                    AppLog.add("$ $script")
-                    val code = Proot(this).shell(Rootfs.dir(this), script, AppLog::add)
-                    AppLog.add("[exit $code]")
-                }
-            }
-        }
+        debugHook(intent)
+        addOnNewIntentListener { debugHook(it) } // también con la app ya abierta
         setContent {
             MaterialTheme(colorScheme = Scheme) { Surface(Modifier.fillMaxSize()) {
                 var viewer by remember { mutableStateOf(false) }
-                LaunchedEffect(Desktop.phase) { if (Desktop.phase == Phase.Ready) viewer = true }
+                // Servidor X integrado: su propia pantalla (termux-x11). VNC: nuestro visor web.
+                val open = { if (Desktop.x11) X11.show(this) else viewer = true }
+                LaunchedEffect(Desktop.phase) { if (Desktop.phase == Phase.Ready) open() }
                 if (viewer && Desktop.phase == Phase.Ready) Viewer(onClose = { viewer = false })
                 else Home(
-                    onPrimary = { if (Desktop.phase == Phase.Ready) viewer = true else startAsking() },
+                    onPrimary = { if (Desktop.phase == Phase.Ready) open() else startAsking() },
                     onStop = { Desktop.stop(this) },
                 )
             } }
+        }
+    }
+
+    /** Gancho de pruebas (solo debug): adb shell am start ... --es flavor Gnome --es do start | --es sh "cmd" */
+    private fun debugHook(intent: android.content.Intent) {
+        if (!BuildConfig.DEBUG) return
+        intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
+        if (intent.getStringExtra("do") == "start") start()
+        intent.getStringExtra("host")?.let { cmd -> // comando del lado Android, como la app
+            thread {
+                AppLog.add("# $cmd")
+                val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true)
+                pb.environment()["TMPDIR"] = File(Rootfs.dir(this), "tmp").path
+                val p = pb.start()
+                p.inputStream.bufferedReader().forEachLine(AppLog::add)
+                AppLog.add("[host exit ${p.waitFor()}]")
+            }
+        }
+        intent.getStringExtra("sh")?.let { script ->
+            thread {
+                AppLog.add("$ $script")
+                val code = Proot(this).shell(Rootfs.dir(this), script, AppLog::add)
+                AppLog.add("[exit $code]")
+            }
         }
     }
 
@@ -271,6 +289,8 @@ class MainActivity : ComponentActivity() {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.cacheMode = WebSettings.LOAD_NO_CACHE // servidor local: siempre el noVNC parcheado
+
                     webViewClient = object : WebViewClient() {
                         // Pestaña de noVNC a la derecha: a la izquierda tapa el dock de Ubuntu (solo recarga la 1.ª vez)
                         override fun onPageFinished(view: WebView, url: String) = view.evaluateJavascript(

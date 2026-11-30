@@ -73,6 +73,21 @@ class Proot(ctx: Context) {
         "PROOT_LOADER" to File(lib, "libproot-loader.so").path,
         "PROOT_TMP_DIR" to tmp.path,
     )
+
+    /**
+     * Servidor virgl (de Termux): corre fuera de proot, como proceso de Android, y dibuja con la GPU
+     * del teléfono (OpenGL ES nativo vía gl4es). Ubuntu le habla por el socket /tmp/.virgl_test
+     * con GALLIUM_DRIVER=virpipe. Devuelve false si no levantó: Ubuntu sigue con llvmpipe (CPU).
+     */
+    fun startVirgl(rootfs: File, log: File): Boolean {
+        val sock = File(rootfs, "tmp/.virgl_test").apply { delete() }
+        val pb = ProcessBuilder(File(lib, "libvirgl_server.so").path, "--socket-path", sock.path)
+            .redirectErrorStream(true).redirectOutput(log)
+        pb.environment()["LD_LIBRARY_PATH"] = lib.path
+        pb.start()
+        repeat(30) { if (sock.exists()) return true; Thread.sleep(100) }
+        return false
+    }
 }
 
 /** Ejecuta [script] con bash dentro del rootfs de Ubuntu, pasando cada línea de salida a [onLine]. */
