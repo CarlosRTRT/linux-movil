@@ -13,8 +13,26 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1"
+        versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    // Firma de release: la clave vive fuera del repo y se pasa por variables de entorno
+    // (KEYSTORE_PATH, KEYSTORE_ALIAS, KEYSTORE_PASSWORD). Sin ellas el release sale sin firmar.
+    val keystore = System.getenv("KEYSTORE_PATH")
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEYSTORE_ALIAS")
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false // termux-x11 usa JNI y reflexión: sin ofuscar
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     packaging {
