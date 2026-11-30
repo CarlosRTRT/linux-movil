@@ -1,3 +1,4 @@
 # Los scripts corren dentro de Ubuntu: con CRLF bash falla
 *.sh text eol=lf
 gradlew text eol=lf
+*.patch -text
