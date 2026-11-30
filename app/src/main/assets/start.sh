@@ -79,9 +79,13 @@ if [ "$SESSION" = gnome ]; then
   done
   export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu XDG_SESSION_TYPE=x11 GNOME_SHELL_SESSION_MODE=ubuntu
   # GNOME compone con la GPU vía Zink (OpenGL sobre el Vulkan de la Adreno): el servidor X le entrega
-  # cada ventana como dmabuf. Con el driver kgsl directo esas texturas se leen vacías, con Zink no.
+  # cada ventana como dmabuf; con el driver kgsl directo esas texturas se leen vacías. Las apps, en
+  # cambio, van con kgsl (con Zink dejaban restos al redimensionar). gpu-select.so lo decide por proceso.
   if [ "$PANTALLA" = x11 ] && [ -f /root/.gpu-done ]; then
-    export MESA_LOADER_DRIVER_OVERRIDE=zink
+    mv /root/gpu-select.so /usr/local/lib/gpu-select.so
+    export LD_PRELOAD=/usr/local/lib/gpu-select.so
+  else
+    rm -f /root/gpu-select.so
   fi
   # Variables de prueba sin recompilar la app
   if [ -f /root/.session-env ]; then . /root/.session-env; echo ">> variables de prueba: $(tr '\n' ' ' < /root/.session-env)"; fi

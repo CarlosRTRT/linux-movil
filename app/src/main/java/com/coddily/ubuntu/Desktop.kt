@@ -109,6 +109,7 @@ class DesktopService : Service() {
         }
         set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME (1–2 min)…" else "Arrancando el escritorio…")
         copyAsset("start.sh", root)
+        copyAsset("gpu-select.so", root)
         // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
         Desktop.x11 = runCatching { X11.start(this, root, File(filesDir, "x11.log")); X11.awaitReady(root) }
             .onFailure { AppLog.add("ERROR X11: $it") }.getOrDefault(false)
