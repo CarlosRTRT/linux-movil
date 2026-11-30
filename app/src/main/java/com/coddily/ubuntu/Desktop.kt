@@ -116,7 +116,10 @@ class DesktopService : Service() {
             val code = proot.shell(root, "bash /root/${flavor.setup}") { AppLog.add(it); Desktop.detail = it.take(80) }
             check(code == 0) { "La instalación falló (código $code). Revisa los detalles." }
         }
-        if (!File(root, "root/.gpu-done").exists()) {
+        val gpu = Gpu.usar()
+        if (!gpu) {
+            AppLog.add(">> Esta GPU no es Adreno (${Gpu.nombre()}): sin aceleración, el escritorio se dibujará con la CPU (más lento)")
+        } else if (!File(root, "root/.gpu-done").exists()) {
             set(Phase.Installing, "Preparando la GPU…")
             copyAsset("gpu-setup.sh", root)
             val c = proot.shell(root, "bash /root/gpu-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
@@ -143,8 +146,8 @@ class DesktopService : Service() {
         val w = (900 * maxOf(dm.widthPixels, dm.heightPixels) / minOf(dm.widthPixels, dm.heightPixels)) and 1.inv()
         File(root, "root/.vnc/geometry").writeText("${w}x900")
         if (!Desktop.x11) { // en VNC la GPU solo llega a apps 3D vía virgl (comando gpu)
-            val gpu = runCatching { proot.startVirgl(root, File(filesDir, "virgl.log")) }.getOrDefault(false)
-            AppLog.add(if (gpu) ">> GPU (virgl) lista" else ">> GPU no disponible: dibujo por CPU")
+            val virgl = runCatching { proot.startVirgl(root, File(filesDir, "virgl.log")) }.getOrDefault(false)
+            AppLog.add(if (virgl) ">> GPU (virgl) lista" else ">> GPU no disponible: dibujo por CPU")
         }
         val pantalla = if (Desktop.x11) "x11" else "vnc"
         // Hora de Ubuntu = la del teléfono: zona horaria y formato 12/24 h
@@ -152,7 +155,7 @@ class DesktopService : Service() {
         val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
         val idioma = java.util.Locale.getDefault().let { "${it.language}_${it.country}" } // p. ej. es_US
         val ancho = if (Desktop.x11) X11.width(this) else w // ancho del escritorio: decide la escala de XFCE
-        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma $ancho") {
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma $ancho ${if (gpu) 1 else 0}") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }

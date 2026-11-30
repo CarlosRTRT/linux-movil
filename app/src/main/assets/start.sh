@@ -6,6 +6,9 @@ RELOJ=${4:-24h}
 
 IDIOMA=${5:-}  # idioma del teléfono, p. ej. es_US
 ANCHO=${6:-0}  # ancho del escritorio en píxeles (lo calcula la app con los ajustes de la pantalla)
+GPU=${7:-0}    # 1: la app detectó una GPU Adreno y quiere usarla; 0: dibujar con la CPU
+# Aceleración por GPU: pedida por la app y con los drivers de Mesa para Adreno instalados
+USAR_GPU=0; [ "$GPU" = 1 ] && [ -f /root/.gpu-done ] && USAR_GPU=1
 
 if [ -n "$ZONA" ] && [ -f "/usr/share/zoneinfo/$ZONA" ]; then
   ln -sf "/usr/share/zoneinfo/$ZONA" /etc/localtime; echo "$ZONA" > /etc/timezone
@@ -36,8 +39,14 @@ for g in $(id -G); do grep -q "^[^:]*:[^:]*:$g:" /etc/group || echo "android_$g:
 if [ "$PANTALLA" = x11 ]; then
   export DISPLAY=:0
   [ -S /tmp/.X11-unix/X0 ] || { echo "ERROR: el servidor X no está en marcha"; exit 1; }
-  # Driver OpenGL nativo de la Adreno (Mesa freedreno/KGSL); sin él, Mesa elige solo (zink o CPU)
-  if [ -f /root/.gpu-done ]; then export MESA_LOADER_DRIVER_OVERRIDE=kgsl; echo ">> GPU Adreno activa"; fi
+  if [ $USAR_GPU = 1 ]; then
+    # Driver OpenGL nativo de la Adreno (Mesa freedreno/KGSL)
+    export MESA_LOADER_DRIVER_OVERRIDE=kgsl; echo ">> GPU Adreno activa"
+  else
+    # Sin Adreno: OpenGL por CPU (llvmpipe). Se fuerza para no usar el Mesa de Adreno aunque esté instalado.
+    unset MESA_LOADER_DRIVER_OVERRIDE; export LIBGL_ALWAYS_SOFTWARE=1
+    echo ">> Sin GPU compatible: el escritorio se dibuja con la CPU (más lento)"
+  fi
   # Vulkan (y Zink, que GNOME usa) presenta en modo FIFO esperando que el servidor confirme cada cuadro;
   # a veces esa confirmación no llega y GNOME se congela. En "immediate" no espera. termux-x11 ya
   # compone la pantalla, así que no hay tearing visible.
@@ -100,8 +109,10 @@ chown -R $U: $H/.config
 # `gpu <programa>`: lanza un programa con la GPU del teléfono.
 # x11: driver GL nativo de la Adreno (kgsl), algo más directo que Zink, que es lo que usa GNOME.
 # vnc: virgl (la app arranca su servidor); cada cuadro se copia de vuelta, solo compensa en 3D.
-if [ "$PANTALLA" = x11 ]; then
+if [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ]; then
   printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl\ncase "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in Adreno740*) export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc ;; esac\nexec "$@"\n' > /usr/local/bin/gpu
+elif [ "$PANTALLA" = x11 ]; then
+  printf '#!/bin/sh\necho "gpu: este teléfono no tiene una GPU Adreno compatible; se usa la CPU" >&2\nexec "$@"\n' > /usr/local/bin/gpu
 else
   printf '#!/bin/sh\n# Ejecuta un programa con la GPU del teléfono (virgl) si está disponible\n[ -S /tmp/.virgl_test ] && export GALLIUM_DRIVER=virpipe\nexec "$@"\n' > /usr/local/bin/gpu
 fi
@@ -110,7 +121,7 @@ chmod +x /usr/local/bin/gpu
 if [ "$SESSION" = gnome ]; then
   # Animaciones solo con la GPU (por CPU/VNC van a tirones). Sin la extensión de iconos de escritorio
   # (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
-  ANIM=false; [ "$PANTALLA" = x11 ] && [ -f /root/.gpu-done ] && ANIM=true
+  ANIM=false; [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ] && ANIM=true
   O=/usr/share/glib-2.0/schemas/99_ubuntu-movil.gschema.override
   printf '%s\n' '[org.gnome.desktop.interface]' "enable-animations=$ANIM" \
     '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
@@ -142,7 +153,7 @@ if [ "$SESSION" = gnome ]; then
   # GNOME compone con la GPU vía Zink (OpenGL sobre el Vulkan de la Adreno): el servidor X le entrega
   # cada ventana como dmabuf; con el driver kgsl directo esas texturas se leen vacías. Las apps, en
   # cambio, van con kgsl (con Zink dejaban restos al redimensionar). gpu-select.so lo decide por proceso.
-  if [ "$PANTALLA" = x11 ] && [ -f /root/.gpu-done ]; then
+  if [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ]; then
     mv /root/gpu-select.so /usr/local/lib/gpu-select.so
     export LD_PRELOAD=/usr/local/lib/gpu-select.so
   else

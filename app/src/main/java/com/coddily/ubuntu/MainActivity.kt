@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
     private fun debugHook(intent: android.content.Intent) {
         if (!BuildConfig.DEBUG) return
         intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
+        if (intent.hasExtra("cpu")) Gpu.forzarCpu = intent.getBooleanExtra("cpu", false) // probar el modo sin GPU
         if (intent.getStringExtra("do") == "start") start()
         intent.getStringExtra("host")?.let { cmd -> // comando del lado Android, como la app
             thread {
@@ -159,7 +160,15 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(28.dp))
 
             StatusCard(phase, installed)
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (Gpu.usar()) "GPU: ${Gpu.nombre()} · aceleración activada"
+                else "GPU: ${Gpu.nombre()} · sin aceleración, se dibuja con la CPU (más lento)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(16.dp))
 
             if (!busy && phase != Phase.Ready) {
                 Text("Escritorio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
