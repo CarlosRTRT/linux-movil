@@ -151,7 +151,8 @@ class DesktopService : Service() {
         val tz = java.util.TimeZone.getDefault().id
         val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
         val idioma = java.util.Locale.getDefault().let { "${it.language}_${it.country}" } // p. ej. es_US
-        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma") {
+        val ancho = if (Desktop.x11) X11.width(this) else w // ancho del escritorio: decide la escala de XFCE
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma $ancho") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }

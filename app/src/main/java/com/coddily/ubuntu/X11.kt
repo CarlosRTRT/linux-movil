@@ -59,6 +59,19 @@ object X11 {
         return false
     }
 
+    /** Ancho que tendrá el escritorio en horizontal según los ajustes de la pantalla (native / scaled / exact / custom). */
+    fun width(ctx: Context): Int {
+        val p = ctx.getSharedPreferences("${ctx.packageName}_preferences", Context.MODE_PRIVATE)
+        val dm = ctx.resources.displayMetrics
+        val largo = maxOf(dm.widthPixels, dm.heightPixels)
+        return when (p.getString("displayResolutionMode", "scaled")) {
+            "native" -> largo
+            "exact" -> p.getString("displayResolutionExact", "")!!.substringBefore('x').toIntOrNull() ?: largo
+            "custom" -> p.getString("displayResolutionCustom", "")!!.substringBefore('x').toIntOrNull() ?: largo
+            else -> largo * 100 / p.getInt("displayScale", 160).coerceAtLeast(30)
+        }
+    }
+
     /** Abre la pantalla del escritorio (la actividad de termux-x11 integrada). */
     fun show(ctx: Context) {
         // Primera vez: como se veía en VNC. Después se respeta lo que el usuario cambie en sus ajustes.
