@@ -24,7 +24,8 @@ P. ej. <b>META</b> para la <i>tecla META</i>, \n
 <b>EXIT</b> para <i>salir de la app</i>.</string>
     <string name="lorie_notification_content_text">Desliza hacia abajo para ver las opciones</string>
     <string name="lorie_notification_open_preferences">Ajustes</string>
-    <string name="lorie_notification_exit">Salir</string>
+    <!-- Solo cierra la pantalla: Ubuntu sigue en marcha (se detiene con "Detener") -->
+    <string name="lorie_notification_exit">Cerrar pantalla</string>
     <string name="lorie_notification_restart_activity">Reiniciar</string>
     <string name="lorie_notification_toggle_soft_keyboard">Teclado</string>
     <string name="lorie_notification_toggle_additional_key_bar">Barra de teclas</string>

@@ -22,15 +22,20 @@ import java.security.SecureRandom
 import kotlin.concurrent.thread
 import kotlin.random.asKotlinRandom
 
-enum class Phase { Idle, Downloading, Installing, Starting, Ready, Error }
+enum class Phase {
+    Idle, Downloading, Installing, Starting, Ready, Error, Wiping;
+    val busy get() = this == Downloading || this == Installing || this == Starting || this == Wiping
+}
 
-/** Los dos escritorios que se pueden elegir. Comparten el mismo Ubuntu; cada uno instala sus paquetes. */
-enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String) {
-    Xfce("XFCE", "Ligero y rápido. Arranca en segundos.", "setup.sh", "root/.setup-done"),
+/** Escritorios que se pueden elegir. Los de Ubuntu comparten su sistema; Kali tiene el suyo. */
+enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String, val distro: Distro) {
+    Xfce("Ubuntu XFCE", "Ligero y rápido. Arranca en segundos.", "setup.sh", "root/.setup-done", Distro.Ubuntu),
     Gnome("Ubuntu GNOME", "El escritorio original de Ubuntu, con su dock, sus animaciones y su estilo. Usa más memoria que XFCE.",
-        "setup-gnome.sh", "root/.setup-gnome-done");
+        "setup-gnome.sh", "root/.setup-gnome-done", Distro.Ubuntu),
+    Kali("Kali Linux", "Distribución para seguridad y pruebas de penetración, con escritorio XFCE. Sistema aparte (otros ~4 GB).",
+        "setup-kali.sh", "root/.setup-kali-done", Distro.Kali);
 
-    fun installed(ctx: Context) = File(Rootfs.dir(ctx), marker).exists()
+    fun installed(ctx: Context) = File(distro.dir(ctx), marker).exists()
 }
 
 /** Estado del escritorio, observado por la UI. */
@@ -45,7 +50,13 @@ object Desktop {
 
     fun url() = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&quality=7&compression=0&reconnect=true&show_dot=true&password=$password"
 
-    fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, DesktopService::class.java))
+    /** La UI abre el escritorio al quedar listo solo si se acaba de pedir Iniciar. */
+    @Volatile var openWhenReady = false
+
+    fun start(ctx: Context) {
+        openWhenReady = true
+        ctx.startForegroundService(Intent(ctx, DesktopService::class.java))
+    }
     fun stop(ctx: Context) = ctx.stopService(Intent(ctx, DesktopService::class.java))
 
     /** Mata todo proceso de nuestro uid salvo la app: proot y todo lo que lanzó dentro. */
@@ -59,6 +70,8 @@ object Desktop {
     }
 }
 
+private const val ACTION_STOP = "com.coddily.ubuntu.STOP"
+
 /** Servicio en primer plano: instala lo que falte y mantiene vivo el escritorio. */
 class DesktopService : Service() {
     private var worker: Thread? = null
@@ -67,6 +80,7 @@ class DesktopService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY } // botón de la notificación
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, 1, notification("Preparando…"), type)
         if (worker == null) worker = thread {
@@ -86,15 +100,16 @@ class DesktopService : Service() {
 
     private fun work() {
         AppLog.add(">> Servicio iniciado")
-        val root = Rootfs.dir(this)
+        val flavor = Desktop.flavor
+        val distro = flavor.distro
+        val root = distro.dir(this)
         val proot = Proot(this)
         Desktop.killAll() // restos de una sesión anterior
         AppLog.add(">> proot preparado")
-        if (!Rootfs.installed(this)) {
-            set(Phase.Downloading, "Descargando Ubuntu…", 0f)
-            Rootfs.install(this, AppLog::add) { Desktop.progress = it }
+        if (!distro.installed(this)) {
+            set(Phase.Downloading, "Descargando ${distro.title}…", 0f)
+            distro.install(this, AppLog::add) { Desktop.progress = it }
         }
-        val flavor = Desktop.flavor
         if (!flavor.installed(this)) {
             set(Phase.Installing, "Instalando ${flavor.title}…")
             copyAsset(flavor.setup, root)
@@ -113,7 +128,7 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
         }
-        set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME…" else "Arrancando el escritorio…")
+        set(Phase.Starting, "Arrancando ${flavor.title}…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)
         // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
@@ -136,7 +151,8 @@ class DesktopService : Service() {
         val tz = java.util.TimeZone.getDefault().id
         val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
         val idioma = java.util.Locale.getDefault().let { "${it.language}_${it.country}" } // p. ej. es_US
-        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma") {
+        val ancho = if (Desktop.x11) X11.width(this) else w // ancho del escritorio: decide la escala de XFCE
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma $ancho") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }
@@ -152,11 +168,13 @@ class DesktopService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("desktop", "Escritorio", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, DesktopService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "desktop")
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentTitle("Ubuntu Móvil")
             .setContentText(text)
             .setContentIntent(open)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Detener", stop)
             .setOngoing(true)
             .build()
     }
@@ -164,6 +182,8 @@ class DesktopService : Service() {
     override fun onDestroy() {
         stopped = true
         Desktop.killAll()
+        // Sin escritorio, su pantalla no sirve: cerrarla en vez de dejarla en negro
+        com.termux.x11.MainActivity.getInstances().toList().forEach { it.finish() }
         if (Desktop.phase != Phase.Error) Desktop.phase = Phase.Idle
         Desktop.progress = null
         super.onDestroy()

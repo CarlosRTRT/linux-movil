@@ -82,7 +82,10 @@ class MainActivity : ComponentActivity() {
                 var viewer by remember { mutableStateOf(false) }
                 // Servidor X integrado: su propia pantalla (termux-x11). VNC: nuestro visor web.
                 val open = { if (Desktop.x11) X11.show(this) else viewer = true }
-                LaunchedEffect(Desktop.phase) { if (Desktop.phase == Phase.Ready) open() }
+                // Solo justo después de Iniciar: al volver a la app se queda aquí (Abrir / Detener)
+                LaunchedEffect(Desktop.phase) {
+                    if (Desktop.phase == Phase.Ready && Desktop.openWhenReady) { Desktop.openWhenReady = false; open() }
+                }
                 if (viewer && Desktop.phase == Phase.Ready) Viewer(onClose = { viewer = false })
                 else Home(
                     onPrimary = { if (Desktop.phase == Phase.Ready) open() else startAsking() },
@@ -101,7 +104,7 @@ class MainActivity : ComponentActivity() {
             thread {
                 AppLog.add("# $cmd")
                 val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true)
-                pb.environment()["TMPDIR"] = File(Rootfs.dir(this), "tmp").path
+                pb.environment()["TMPDIR"] = File(Desktop.flavor.distro.dir(this), "tmp").path
                 val p = pb.start()
                 p.inputStream.bufferedReader().forEachLine(AppLog::add)
                 AppLog.add("[host exit ${p.waitFor()}]")
@@ -110,13 +113,25 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("sh")?.let { script ->
             thread {
                 AppLog.add("$ $script")
-                val code = Proot(this).shell(Rootfs.dir(this), script, AppLog::add)
+                val code = Proot(this).shell(Desktop.flavor.distro.dir(this), script, AppLog::add)
                 AppLog.add("[exit $code]")
             }
         }
     }
 
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+
+    /** Empezar de cero: borra el sistema; la próxima vez se reinstala. Con el escritorio parado. */
+    private fun wipe(d: Distro) {
+        Desktop.phase = Phase.Wiping; Desktop.detail = "Borrando ${d.title}…"; Desktop.progress = null
+        thread {
+            AppLog.add(">> Borrando ${d.title} para empezar de cero")
+            Desktop.killAll() // por si quedó algún proceso usando sus archivos
+            runCatching { Rootfs.wipe(d.dir(this)) }.onFailure { AppLog.add("ERROR al borrar: $it") }
+            AppLog.add(if (d.dir(this).exists()) ">> Quedaron archivos sin borrar; reintenta" else ">> ${d.title} borrado")
+            Desktop.phase = Phase.Idle; Desktop.detail = ""
+        }
+    }
 
     private fun choose(f: Flavor) {
         Desktop.flavor = f
@@ -126,9 +141,12 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Home(onPrimary: () -> Unit, onStop: () -> Unit) {
         val phase = Desktop.phase
-        val busy = phase == Phase.Downloading || phase == Phase.Installing || phase == Phase.Starting
+        val busy = phase.busy
         val installed = remember(phase, Desktop.flavor) { Desktop.flavor.installed(this) }
+        val distro = Desktop.flavor.distro
+        val distroInstalled = remember(phase, Desktop.flavor) { distro.installed(this) }
         var details by remember { mutableStateOf(false) }
+        var confirmWipe by remember { mutableStateOf(false) }
 
         Column(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -166,11 +184,28 @@ class MainActivity : ComponentActivity() {
                     else -> "Instalar y empezar"
                 }, style = MaterialTheme.typography.titleMedium)
             }
-            if (busy || phase == Phase.Ready) {
+            if ((busy && phase != Phase.Wiping) || phase == Phase.Ready) {
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(16.dp)) { Text("Detener") }
             }
+            if (!busy && phase != Phase.Ready && distroInstalled) {
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = { confirmWipe = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Empezar de cero (borrar ${distro.title})", color = Red)
+                }
+            }
+            if (confirmWipe) AlertDialog(
+                onDismissRequest = { confirmWipe = false },
+                title = { Text("¿Borrar ${distro.title}?") },
+                text = {
+                    Text("Se borra todo ${distro.title}: los programas instalados y los archivos que guardaste dentro. " +
+                        "No se puede deshacer. La próxima vez que lo inicies se descargará e instalará de nuevo." +
+                        if (distro == Distro.Ubuntu) "\n\nAfecta a Ubuntu XFCE y Ubuntu GNOME, que comparten sistema." else "")
+                },
+                confirmButton = { TextButton(onClick = { confirmWipe = false; wipe(distro) }) { Text("Borrar", color = Red) } },
+                dismissButton = { TextButton(onClick = { confirmWipe = false }) { Text("Cancelar") } },
+            )
 
             if (!installed) {
                 Spacer(Modifier.height(20.dp))
@@ -178,8 +213,13 @@ class MainActivity : ComponentActivity() {
                     "de 5 a 20 minutos. Usa Wi‑Fi. Puedes salir de la app: seguirá trabajando en segundo plano.")
             } else if (phase == Phase.Ready) {
                 Spacer(Modifier.height(20.dp))
-                Tip("En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. " +
-                    "El teclado se abre desde el panel lateral izquierdo. Usa «atrás» para volver aquí.")
+                Tip(if (Desktop.x11)
+                    "En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. «Atrás» abre el teclado " +
+                        "y deslizar tres dedos hacia abajo muestra la barra de teclas (Esc, Ctrl, Alt…). " +
+                        "Para volver aquí usa el botón de inicio o recientes; para apagar Ubuntu, «Detener» aquí o en la notificación."
+                else
+                    "En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. " +
+                        "El teclado se abre desde el panel lateral izquierdo. Usa «atrás» para volver aquí.")
             }
 
             Spacer(Modifier.height(24.dp))
@@ -203,9 +243,10 @@ class MainActivity : ComponentActivity() {
     private fun StatusCard(phase: Phase, installed: Boolean) {
         val (title, color) = when (phase) {
             Phase.Idle -> (if (installed) "Listo para usar" else "Aún no instalado") to MaterialTheme.colorScheme.outline
-            Phase.Downloading -> "Descargando Ubuntu" to Orange
+            Phase.Downloading -> "Descargando ${Desktop.flavor.distro.title}" to Orange
             Phase.Installing -> "Instalando el escritorio" to Orange
             Phase.Starting -> "Arrancando" to Orange
+            Phase.Wiping -> "Borrando" to Red
             Phase.Ready -> "En marcha" to Green
             Phase.Error -> "Algo salió mal" to Red
         }
@@ -225,7 +266,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 Text(detail, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                if (phase == Phase.Downloading || phase == Phase.Installing || phase == Phase.Starting) {
+                if (phase.busy) {
                     Spacer(Modifier.height(16.dp))
                     val p = Desktop.progress
                     if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())

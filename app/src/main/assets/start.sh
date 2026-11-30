@@ -5,6 +5,7 @@ ZONA=${3:-}   # zona horaria del teléfono, p. ej. America/Costa_Rica
 RELOJ=${4:-24h}
 
 IDIOMA=${5:-}  # idioma del teléfono, p. ej. es_US
+ANCHO=${6:-0}  # ancho del escritorio en píxeles (lo calcula la app con los ajustes de la pantalla)
 
 if [ -n "$ZONA" ] && [ -f "/usr/share/zoneinfo/$ZONA" ]; then
   ln -sf "/usr/share/zoneinfo/$ZONA" /etc/localtime; echo "$ZONA" > /etc/timezone
@@ -56,6 +57,30 @@ else
     -geometry $(cat /root/.vnc/geometry 2>/dev/null || echo 1280x720) -depth 24 > /tmp/vnc.log 2>&1 &
   sleep 2
   echo ">> servidor VNC listo"
+fi
+
+# glycin (carga los íconos de GTK en sistemas recientes como Kali) aísla cada cargador con bubblewrap,
+# que necesita espacios de nombres que proot no da: falla, GTK aborta y se cae la sesión. Sin bwrap
+# glycin no arranca. Se reemplaza bwrap por uno que ejecuta el cargador sin aislamiento.
+if [ -d /usr/libexec/glycin-loaders ] && ! grep -q 'Ubuntu Móvil' /usr/bin/bwrap 2>/dev/null; then
+  [ -e /usr/bin/bwrap.distrib ] || dpkg-divert --local --rename --add /usr/bin/bwrap >/dev/null
+  cat > /usr/bin/bwrap <<'EOF'
+#!/bin/sh
+# bwrap de Ubuntu Móvil: en proot no hay aislamiento posible; ejecuta el programa tal cual (el real: bwrap.distrib)
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    --unshare-*|--share-net|--die-with-parent|--new-session|--as-pid-1|--clearenv) shift ;;
+    --setenv) case "$3" in /tmp-*) export "$2=/tmp" ;; *) export "$2=$3" ;; esac; shift 3 ;;
+    --chdir) cd "$2" || exit 1; shift 2 ;;
+    --bind|--bind-try|--ro-bind|--ro-bind-try|--dev-bind|--dev-bind-try|--symlink|--file|--bind-data|--ro-bind-data|--chmod) shift 3 ;;
+    --*) shift 2 ;;
+    *) break ;;
+  esac
+done
+exec "$@"
+EOF
+  chmod 755 /usr/bin/bwrap
 fi
 
 # Arranques automáticos que en el móvil solo gastan CPU o fallan sin hardware.
@@ -129,8 +154,40 @@ if [ "$SESSION" = gnome ]; then
 else
   # Sin compositor: por VNC no aporta nada y cuesta CPU; con termux-x11 deja la pantalla negra
   sed -i 's/^use_compositing=true/use_compositing=false/' /usr/share/xfwm4/defaults
+  # Escala 2 con la resolución nativa del teléfono (2500 px o más de ancho): a 1 todo se ve diminuto. GTK
+  # solo admite escalas enteras. Es el valor por defecto del sistema: se cambia en Configuración > Apariencia.
+  ESCALA=1; [ "${ANCHO:-0}" -ge 2500 ] && ESCALA=2
+  XS=/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml
+  if [ -f $XS ]; then
+    sed -i '/movil-escala/d' $XS
+    if grep -q 'name="WindowScalingFactor"' $XS; then # Ubuntu ya la define (a 1): cambiar su valor
+      sed -i "s|\(name=\"WindowScalingFactor\" type=\"int\" value=\"\)[0-9]*\"|\1$ESCALA\"|" $XS
+    else # Kali no: agregarla
+      sed -i "0,/<channel name=\"xsettings\"[^>]*>/s||&\n  <property name=\"Gdk\" type=\"empty\"><property name=\"WindowScalingFactor\" type=\"int\" value=\"$ESCALA\"/></property><!-- movil-escala -->|" $XS
+    fi
+  fi
+  # Bordes de ventana a juego: la variante HiDPI del tema de xfwm4 (si el sistema la trae).
+  # Kali lo define en /etc/xdg; Ubuntu en /usr/share/xfwm4/defaults.
+  hidpi() { # tema actual -> variante para la escala elegida
+    B=${1%-xHiDPI}; B=${B%-xhdpi}; N=$B
+    if [ $ESCALA = 2 ]; then for v in "$B-xHiDPI" "$B-xhdpi"; do [ -d "/usr/share/themes/$v" ] && N=$v; done; fi
+    echo "$N"
+  }
+  W4=/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+  TEMA=$(sed -n 's/.*name="theme" type="string" value="\([^"]*\)".*/\1/p' $W4 2>/dev/null | head -1)
+  [ -n "$TEMA" ] && sed -i "s|name=\"theme\" type=\"string\" value=\"$TEMA\"|name=\"theme\" type=\"string\" value=\"$(hidpi "$TEMA")\"|" $W4
+  TEMA=$(sed -n 's/^theme=//p' /usr/share/xfwm4/defaults 2>/dev/null)
+  [ -n "$TEMA" ] && sed -i "s|^theme=.*|theme=$(hidpi "$TEMA")|" /usr/share/xfwm4/defaults
+  # Fondo de pantalla: XFCE lo asigna por nombre de monitor y el nuestro se llama "builtin". Kali lo trae
+  # en el formato viejo (monitor0..4), que no logra migrar, y el fondo quedaba negro. Se agrega el
+  # nuestro con la misma imagen (solo si el archivo define una).
+  for f in /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml; do
+    IMG=$(grep -m1 -oE '/usr/share/backgrounds/[^"]+' "$f" 2>/dev/null) || continue
+    grep -q monitorbuiltin "$f" || sed -i "0,/<property name=\"screen0\" type=\"empty\">/s||&<property name=\"monitorbuiltin\" type=\"empty\"><property name=\"workspace0\" type=\"empty\"><property name=\"last-image\" type=\"string\" value=\"$IMG\"/><property name=\"image-style\" type=\"int\" value=\"5\"/></property></property>|" "$f"
+  done
+  # (también la configuración del sistema: Kali trae el compositor activado en /etc/xdg)
   sed -i 's/"use_compositing" type="bool" value="true"/"use_compositing" type="bool" value="false"/' \
-    $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
+    $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
   cd $H; runuser -u $U -- dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
 fi
 
