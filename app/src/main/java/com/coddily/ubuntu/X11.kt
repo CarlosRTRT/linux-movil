@@ -36,9 +36,11 @@ object X11 {
     /** Arranca el servidor X :0. Su socket aparece en el /tmp de Ubuntu. */
     fun start(ctx: Context, rootfs: File, log: File): Process {
         File(rootfs, "tmp/.X11-unix/X0").delete()
-        // Sin -legacy-drawing: ese modo sube la pantalla entera en cada cuadro y parpadeaba
+        // Sin -legacy-drawing: ese modo sube la pantalla entera en cada cuadro y parpadeaba.
+        // Sin MIT-SHM: la memoria compartida que crean las apps dentro de proot no la puede leer el
+        // servidor (fuera de proot), y los compositores (GNOME, xfwm4) mostraban ventanas vacías.
         val pb = ProcessBuilder("/system/bin/app_process", "-Xnoimage-dex2oat", "/",
-            "com.coddily.ubuntu.XServerMain", ":0")
+            "com.coddily.ubuntu.XServerMain", ":0", "-extension", "MIT-SHM")
             .redirectErrorStream(true).redirectOutput(log)
         pb.environment().apply {
             put("CLASSPATH", dexOnlyApk(ctx).path)
