@@ -4,8 +4,19 @@ PANTALLA=${2:-vnc}
 ZONA=${3:-}   # zona horaria del teléfono, p. ej. America/Costa_Rica
 RELOJ=${4:-24h}
 
+IDIOMA=${5:-}  # idioma del teléfono, p. ej. es_US
+
 if [ -n "$ZONA" ] && [ -f "/usr/share/zoneinfo/$ZONA" ]; then
   ln -sf "/usr/share/zoneinfo/$ZONA" /etc/localtime; echo "$ZONA" > /etc/timezone
+fi
+# Idioma del teléfono si Ubuntu lo tiene (extras.sh instala el español); si no, inglés (C.UTF-8)
+if [ -n "$IDIOMA" ] && locale -a 2>/dev/null | grep -qx "$IDIOMA.utf8"; then
+  export LANG=$IDIOMA.UTF-8 LANGUAGE=$IDIOMA:${IDIOMA%%_*}
+  # Fecha y hora con el formato del país donde está el teléfono (por su zona horaria): p. ej. es_US
+  # no tiene "a. m./p. m." y GNOME mostraba 24 h aunque el teléfono use 12 h; es_CR sí los tiene.
+  PAIS=$(awk -v z="$ZONA" '$3 == z { print $1 }' /usr/share/zoneinfo/zone.tab 2>/dev/null)
+  L=${IDIOMA%%_*}_$PAIS
+  [ -n "$PAIS" ] && locale -a | grep -qx "$L.utf8" && export LC_TIME=$L.UTF-8
 fi
 
 # El escritorio corre como usuario normal (sudo sin contraseña): GNOME, Archivos o Firefox se
@@ -76,7 +87,7 @@ if [ "$SESSION" = gnome ]; then
   # (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
   ANIM=false; [ "$PANTALLA" = x11 ] && [ -f /root/.gpu-done ] && ANIM=true
   O=/usr/share/glib-2.0/schemas/99_ubuntu-movil.gschema.override
-  printf '%s\n' '[org.gnome.desktop.interface]' "enable-animations=$ANIM" "clock-format='$RELOJ'" \
+  printf '%s\n' '[org.gnome.desktop.interface]' "enable-animations=$ANIM" \
     '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
     '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
     '[org.gnome.desktop.search-providers]' 'disable-external=true' \
@@ -84,6 +95,9 @@ if [ "$SESSION" = gnome ]; then
     '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" \
     '[org.gnome.shell:ubuntu]' "favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Terminal.desktop']" > /tmp/override
   cmp -s /tmp/override $O || { mv /tmp/override $O; glib-compile-schemas /usr/share/glib-2.0/schemas; }
+  # Reloj 12/24 h como el teléfono. Va como ajuste del usuario, no en el override: en español el valor
+  # por defecto viene traducido a '24h' y le gana al override.
+  runuser -u $U -- env HOME=$H dbus-run-session -- gsettings set org.gnome.desktop.interface clock-format "$RELOJ"
   # Sin systemd: que GNOME no busque logind ni sesiones de systemd
   rm -rf /run/systemd/seats
   # rfkill y power no tienen hardware que manejar en proot y tumbarían la sesión

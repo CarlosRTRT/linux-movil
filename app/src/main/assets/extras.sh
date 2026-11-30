@@ -1,6 +1,6 @@
 set -e
 export DEBIAN_FRONTEND=noninteractive
-echo '>> Instalando sudo y Firefox'
+echo '>> Instalando sudo, Firefox y el idioma español'
 apt-get update
 apt-get install -y --no-install-recommends sudo curl ca-certificates gpg
 
@@ -15,6 +15,8 @@ echo "deb [signed-by=$K] https://packages.mozilla.org/apt mozilla main" > /etc/a
 # Que apt prefiera el de Mozilla al paquete de Ubuntu (que solo instala el snap)
 printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla
 apt-get update
-apt-get install -y firefox
-touch /root/.extras-1-done
-echo '>> sudo y Firefox listos'
+apt-get install -y firefox firefox-l10n-es-mx
+# Español para Ubuntu y GNOME (traducciones + locales es_*). start.sh lo usa si el teléfono está en español.
+apt-get install -y --no-install-recommends locales language-pack-es language-pack-gnome-es
+touch /root/.extras-2-done
+echo '>> sudo, Firefox y español listos'

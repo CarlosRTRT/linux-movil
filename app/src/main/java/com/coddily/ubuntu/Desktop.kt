@@ -107,8 +107,8 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/gpu-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo preparar la GPU (código $c): se dibujará con la CPU")
         }
-        if (!File(root, "root/.extras-1-done").exists()) { // también llega a instalaciones ya hechas
-            set(Phase.Installing, "Instalando Firefox…")
+        if (!File(root, "root/.extras-2-done").exists()) { // también llega a instalaciones ya hechas
+            set(Phase.Installing, "Instalando Firefox y el idioma…")
             copyAsset("extras.sh", root)
             val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
@@ -135,7 +135,8 @@ class DesktopService : Service() {
         // Hora de Ubuntu = la del teléfono: zona horaria y formato 12/24 h
         val tz = java.util.TimeZone.getDefault().id
         val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
-        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj") {
+        val idioma = java.util.Locale.getDefault().let { "${it.language}_${it.country}" } // p. ej. es_US
+        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma") {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
         }
