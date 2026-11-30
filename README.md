@@ -1,0 +1,211 @@
+# Ubuntu Móvil
+
+**Un escritorio Linux completo dentro de tu teléfono Android: Ubuntu (GNOME o XFCE) y Kali Linux, con aceleración por GPU, en una sola app y sin root.**
+
+![Ubuntu GNOME en el teléfono, con Firefox y la terminal](docs/img/gnome-firefox.jpg)
+
+La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
+
+> **Estado: versión 0.1.0, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **Solo funciona con GPU Adreno** (procesadores Snapdragon). Ver [Compatibilidad](#compatibilidad).
+
+<details>
+<summary><b>English summary</b></summary>
+
+Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ubuntu XFCE or Kali Linux) on your phone: one app, no root, GPU-accelerated through the Adreno GPU (Mesa freedreno/Turnip), with its own embedded X server (a patched termux-x11) and PRoot as the container. Built for Samsung DeX use. It currently works only on Qualcomm Adreno GPUs; tested on an Adreno 740 (Galaxy S23 Ultra). The app itself is in Spanish; the installed systems follow the phone's language. Download the signed APK from [Releases](https://github.com/CarlosRTRT/linux-movil/releases). Technical details are in the sections below (in Spanish). Issues and pull requests are very welcome, especially test reports on other phones and GPUs.
+</details>
+
+## Qué incluye
+
+- **Tres escritorios** para elegir: Ubuntu GNOME, Ubuntu XFCE y Kali Linux (XFCE). Kali va en un sistema aparte del de Ubuntu.
+- **GPU del teléfono**: el escritorio y las apps 3D se dibujan con la Adreno. En glmark2 se pasa de ~5 FPS por CPU a ~270–280 FPS.
+- **Arranque rápido**: XFCE en ~1 s y GNOME en ~4 s (empezó tardando casi un minuto).
+- **Una sola app**: lleva su propio servidor X; no necesitas instalar Termux ni Termux:X11.
+- **Firefox** oficial de Mozilla, usuario normal con `sudo` sin contraseña.
+- **En español**, con la zona horaria, la hora (12/24 h) y el idioma del teléfono.
+- **Todo automático**: al pulsar «Instalar y empezar» se descarga, verifica e instala el sistema, el escritorio, la GPU, Firefox y el idioma.
+- **Control**: botón «Detener» en la notificación y «Empezar de cero» para borrar un sistema y reinstalarlo si algo se rompe.
+
+| | |
+|---|---|
+| ![Kali Linux](docs/img/kali.jpg) | ![La app con los tres sistemas](docs/img/app.jpg) |
+| Kali Linux | La app: elegir sistema, iniciar, detener y empezar de cero |
+
+![Kali con la GPU Adreno 740](docs/img/kali-gpu.jpg)
+
+*Kali Linux ejecutando glmark2: `GL_RENDERER: FD740` es la GPU del teléfono.*
+
+![GNOME con la GPU Adreno 740](docs/img/gnome-gpu.jpg)
+
+*Ubuntu GNOME dibujado por la GPU: 866 FPS en la prueba `build` de glmark2.*
+
+![Ubuntu XFCE](docs/img/xfce.jpg)
+
+*Ubuntu XFCE, la opción más ligera.*
+
+## Compatibilidad
+
+| Requisito | Detalle |
+|---|---|
+| **GPU** | **Adreno (Snapdragon).** Probado con éxito en la **Adreno 740** (Galaxy S23 Ultra, Android 17). En otras GPU el escritorio puede no arrancar: todavía no hay un modo de respaldo por CPU. |
+| Procesador | ARM de 64 bits (`arm64-v8a`). |
+| Android | 8.0 o superior (`minSdk 26`). |
+| Espacio | ~4 GB por sistema (Ubuntu y Kali se instalan por separado). |
+| Memoria | XFCE es ligero; para GNOME con Firefox se recomiendan 8 GB o más. |
+| Internet | En la primera instalación (de 1 a 2 GB de descarga). |
+
+### Un ajuste de Android que necesitas (Android 12 o superior)
+
+Android limita los procesos «fantasma» (hijos de una app) a unos 32 y cierra el resto; un escritorio Linux usa muchos más, y la sesión se cerraría sola. Desactiva ese límite:
+
+- **Android 14 o superior:** *Ajustes → Opciones de desarrollador → «Desactivar restricciones de procesos secundarios»*.
+- **Android 12 y 13:** por USB, con `adb`:
+  ```
+  adb shell device_config put activity_manager max_phantom_processes 2147483647
+  adb shell settings put global settings_enable_monitor_phantom_procs false
+  ```
+
+## Instalación
+
+1. Descarga `ubuntu-movil-0.1.0.apk` de [Releases](https://github.com/CarlosRTRT/linux-movil/releases) e instálalo (permite instalar apps de origen desconocido).
+2. Abre la app, elige el escritorio y pulsa **Instalar y empezar**. La primera vez tarda de 5 a 20 minutos; usa Wi-Fi.
+3. En el escritorio: toca para hacer clic, mantén pulsado para el clic derecho, **atrás** abre el teclado y **tres dedos hacia abajo** muestran la barra de teclas (Esc, Ctrl, Alt…).
+4. Para volver a la app usa el botón de inicio o recientes. Para apagar todo, **Detener** en la app o en la notificación.
+
+**Verifica el APK** (SHA-256 del certificado de firma): `41:AF:5D:95:B3:5E:3F:82:15:6B:06:48:8B:61:A6:FF:C1:4D:36:1F:B3:2A:59:09:9E:F7:C6:4C:62:9C:36:4D`
+
+## Cómo funciona
+
+```
+┌──────────────────────────── App Android (Kotlin + Compose) ────────────────────────────┐
+│  Servicio en primer plano ──► PRoot ──► Ubuntu / Kali (rootfs en filesDir)             │
+│                                          ├─ escritorio (GNOME / XFCE) como «usuario»   │
+│                                          └─ Mesa (freedreno / Turnip) ──► /dev/kgsl-3d0 │
+│  Servidor X (termux-x11 modificado, vía app_process) ◄── DISPLAY=:0 ── apps X11        │
+│  Pantalla del escritorio (Activity de termux-x11) ◄── buffers por DRI3 (dma-buf)       │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### El contenedor: PRoot sin root
+
+Sin root no se puede hacer `chroot`, así que se usa **PRoot** (de Termux), que emula `chroot` y los montajes con `ptrace`.
+
+- Los binarios de PRoot viajan como `libproot.so`, `libproot-loader.so`, `libtalloc.so` y `libandroid-shmem.so` dentro de `jniLibs/` (con `extractNativeLibs=true`): Android solo deja ejecutar archivos desde `nativeLibraryDir`. PRoot pide `libtalloc.so.2`, así que se crea un enlace simbólico en cada arranque (la ruta cambia con cada actualización).
+- Opciones: `-0 --link2symlink --kill-on-exit --sysvipc -L`, con `/dev`, `/proc` y `/sys` enlazados. Android prohíbe los *hardlinks*, así que al extraer el sistema se copian.
+- **`/proc/cpuinfo` falso** con `CPU part 0xd0b` (Cortex-A76): en los Snapdragon 8 Gen 2 o más recientes LLVM elige instrucciones SVE que el chip trae apagadas y GNOME moría con `SIGILL`. También se simulan los `/proc` que Android no deja leer (`stat`, `uptime`, `loadavg`…), `/dev/shm` sale de `filesDir` y `/sys/fs/selinux` está vacío.
+- Se mantiene la aceleración **seccomp** de PRoot: sin ella todo va ~2 veces más lento (medido).
+- El sistema se descarga y **se verifica con la suma SHA-256 oficial** de Ubuntu o de Kali, y se extrae en Kotlin (Apache Commons Compress) rechazando rutas que se salgan de su carpeta. El borrado de un sistema no sigue enlaces simbólicos (uno que apunte a `/sdcard` no puede arrastrar tus archivos).
+- Un **servicio en primer plano** (`specialUse`) evita que Android congele la app (con la app «en caché», el servidor X se paraba). «Detener» termina todos los procesos del `uid` de la app.
+
+### El servidor X: termux-x11 integrado y parcheado
+
+[termux-x11](https://github.com/termux/termux-x11) está como submódulo (`third_party/termux-x11`) y se compila como el módulo `:lorie`.
+
+- El servidor X se lanza con `app_process` y un `CLASSPATH` con una copia del APK que solo lleva los `.dex` (`XServerMain` carga `libXlorie.so`); la pantalla es la `Activity` de termux-x11 dentro de nuestra app. No hace falta la app Termux:X11.
+- Corre **sin MIT-SHM**: la memoria compartida SysV que crean las apps dentro de PRoot no es legible por el servidor (está fuera de PRoot) y los compositores mostraban ventanas vacías.
+- **Parche propio** ([`third_party/patches/termux-x11/0001-dri3-exportar-pixmaps.patch`](third_party/patches/termux-x11/0001-dri3-exportar-pixmaps.patch)): termux-x11 no implementaba `fds_from_pixmap` de DRI3 ([termux-x11#841](https://github.com/termux/termux-x11/issues/841)), así que los compositores GL (mutter, picom, KWin) recibían texturas vacías. El parche pasa el *pixmap* de la ventana a memoria de `/dev/dma_heap/system` —la que importa el Mesa de la Adreno—, con filas alineadas, lo exporta como `dma-buf` lineal y sincroniza la caché con `DMA_BUF_IOCTL_SYNC` en cada acceso de la CPU. La idea parte del parche 0015 de [udroid-app](https://github.com/RandomCoderOrg/udroid-app) (MIT), reescrito a medida. Gradle lo aplica solo al submódulo antes de compilar.
+
+### La GPU
+
+- **Mesa para contenedores Android** ([lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container)): `freedreno` (OpenGL nativo sobre KGSL) y `Turnip` (Vulkan). Una compilación para Ubuntu 24.04 y otra para Debian testing (la base de Kali). Se descarga al instalar, se verifica su SHA-256 y se **retiene** (`apt-mark hold`) para que una actualización del sistema no la pise.
+- **Adreno 740:** la compresión de memoria UBWC hacía parpadear la pantalla; con `FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc` va estable al mismo ritmo (lfdevs/mesa-for-android-container#99).
+- **GNOME compone con Zink** (OpenGL sobre el Vulkan de Turnip): con el driver GL `kgsl` directo las texturas de ventana que entrega el servidor X se leen vacías. Pero las **apps usan `kgsl`**, porque con Zink las apps GTK4 dejaban restos al redimensionar. Lo decide por proceso [`gpu-select.so`](build-support/rootfs/gpu-select.c), una librería de 3,6 KB cargada con `LD_PRELOAD` (Zink para `gnome-shell`, `kgsl` para el resto).
+- `MESA_VK_WSI_PRESENT_MODE=immediate`: en modo FIFO, GNOME esperaba para siempre la confirmación de presentación del servidor X y se congelaba.
+- Comando `gpu <programa>` para lanzar algo con la GPU a mano.
+- Respaldo **VNC** (Xtigervnc + noVNC en un `WebView`) y **virgl** para 3D, si el servidor X integrado no arranca.
+
+### Arreglos para que todo funcione en un contenedor
+
+| Problema | Causa | Solución |
+|---|---|---|
+| GNOME tardaba ~56 s | Servicios que no existen sin systemd (UPower, PackageKit, colord, AccountsService, UDisks2) hacían esperar 25 s a que caducara cada activación de D-Bus | Se desactivan sus archivos de activación: **4 s** |
+| `dbus-daemon` fallaba | Intenta soltar privilegios, que Android no permite | Copia de la configuración sin `<user>` |
+| Firefox moría al abrir | `MOZ_RELEASE_ASSERT(mHandle.IsValid() && mMapping.IsValid())`: no puede sellar su memoria compartida en PRoot | `MOZ_SHM_NO_SEALS=1` y, como consecuencia, `MOZ_DISABLE_CONTENT_SANDBOX=1` (igual que proot-distro) |
+| Firefox (Ubuntu) es un *snap* | `snap` no funciona sin systemd | Repositorio APT oficial de Mozilla, comprobando la huella de la clave |
+| Sesión de Kali se caía | `glycin` (íconos de GTK) aísla sus cargadores con `bubblewrap`, que necesita *user namespaces* que PRoot no da | `bwrap` reemplazado por uno que ejecuta el cargador sin aislamiento |
+| Fondo de Kali negro | Su configuración vieja (`monitor0..4`) no se migra al monitor `builtin` | Se agrega la entrada del monitor |
+| Todo diminuto a 3088×1440 | XFCE usa escala 1 | `WindowScalingFactor=2` y tema HiDPI si el escritorio mide ≥ 2500 px |
+| Toques cercanos fallaban (VNC) | noVNC «pega» un toque al anterior si cae a menos de 50 px | Umbral de doble toque ajustado |
+
+### El usuario, el idioma y la hora
+
+La sesión corre como `usuario` (con `sudo` sin contraseña) mediante `runuser`: GNOME, Archivos y Firefox se quejan como root. **Dentro de PRoot los permisos son simulados, así que es por compatibilidad, no por seguridad.** La app pasa al arranque la zona horaria, el formato 12/24 h y el idioma del teléfono; la fecha usa el *locale* del país de la zona horaria (en `es_US` falta «a. m./p. m.» y GNOME mostraba 24 h).
+
+### Estructura del proyecto
+
+```
+app/src/main/java/com/coddily/ubuntu/
+  MainActivity.kt    Interfaz (Compose): selector de sistema, iniciar, detener, empezar de cero
+  Desktop.kt         Estado, servicio en primer plano y secuencia de instalación/arranque
+  Rootfs.kt          Sistemas (Ubuntu, Kali): descarga verificada, extracción, borrado seguro
+  Proot.kt           Lanzador de PRoot, montajes y /proc simulados, virgl
+  X11.kt             Arranque del servidor X integrado y valores de la pantalla
+  XServerMain.java   Punto de entrada del servidor X (app_process)
+app/src/main/assets/
+  start.sh           Arranque de la sesión (se ejecuta dentro del sistema)
+  setup*.sh          Instalación de XFCE, GNOME y Kali
+  gpu-setup.sh       Mesa para Adreno      extras.sh   sudo, Firefox y español
+  gpu-select.so      Selección de driver por proceso (fuente en build-support/rootfs)
+app/src/main/jniLibs/arm64-v8a/   PRoot, talloc, virgl… (de los paquetes de Termux)
+third_party/termux-x11            Servidor X y pantalla (submódulo)
+third_party/patches/termux-x11    Nuestro parche a termux-x11
+build-support/                    gpu-select.c y ayudas para compilar en Windows
+```
+
+## Compilar
+
+```bash
+git clone --recursive https://github.com/CarlosRTRT/linux-movil
+cd linux-movil
+./gradlew assembleDebug
+```
+
+Necesitas **JDK 21**, el **SDK de Android** (plataformas 34 y 36) con **NDK `29.0.14206865`** y CMake, **Python 3** y **bison** (los pide la compilación del servidor X). El *wrapper* descarga Gradle 8.13. El parche de `third_party/patches` se aplica solo al submódulo.
+
+**Release firmado:** la clave vive fuera del repositorio y se pasa por variables de entorno; sin ellas el release sale sin firmar.
+
+```bash
+KEYSTORE_PATH=/ruta/clave.jks KEYSTORE_ALIAS=alias KEYSTORE_PASSWORD=… ./gradlew assembleRelease
+```
+
+**En Windows** (así se compila el proyecto):
+
+- Que ninguna carpeta de la ruta del proyecto empiece por «u» (por ejemplo `E:\Desarrollo\ubuntu-movil`): `aidl` lee `\u…` como un escape Unicode y falla. Por eso este repositorio se compila desde `movil-ubuntu`.
+- Python y bison (por ejemplo [win_flex_bison](https://github.com/lexxmark/winflexbison)) deben estar en el `PATH`.
+- El CMake de termux-x11 llama a `/usr/bin/gcc`: hace falta un `gcc` de ese camino (en Windows, un script que reenvíe a `clang` del NDK).
+- NTFS no distingue mayúsculas y `<xlocale.h>` choca con `X11/Xlocale.h`: [`build-support/windows/bionic-xlocale.h`](build-support/windows/bionic-xlocale.h) lo resuelve y el `build.gradle.kts` raíz lo incluye solo en Windows.
+
+### Depurar
+
+Las compilaciones **debug** (nunca las release) traen un gancho para probar desde el PC:
+
+```bash
+adb shell am start --activity-single-top -n com.coddily.ubuntu/.MainActivity --es flavor Kali --es do start
+adb shell am start --activity-single-top -n com.coddily.ubuntu/.MainActivity --es sh "uname -a"   # dentro del sistema
+adb shell run-as com.coddily.ubuntu cat files/setup.log                                            # registro con hora
+```
+
+`flavor` acepta `Xfce`, `Gnome` y `Kali`. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar).
+
+## Limitaciones conocidas
+
+- **Solo GPU Adreno.** Sin ella no hay un modo de respaldo por CPU todavía.
+- Firefox funciona **sin su sandbox de pestañas** (limitación de PRoot).
+- Con el driver `kgsl` como compositor, las ventanas se leen vacías; por eso GNOME usa Zink. Sin resolver.
+- PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo.
+- No hay `systemd` ni `snap`.
+- En Kali, Firefox sale en inglés; en Ubuntu XFCE, la Terminal y el gestor de archivos tienen los menús en inglés.
+- Probada solo en Android 17. En Android 12 y 13 hay que quitar el límite de procesos con `adb`.
+
+## Colaborar
+
+**Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, adjunta el modelo del teléfono, la versión de Android y el registro (*Ver detalles técnicos* en la app, o `files/setup.log`).
+
+Siguientes pasos: soporte para GPU que no son Adreno (con respaldo por CPU), detectar y explicar el límite de procesos de Android dentro de la app, y probar en más dispositivos.
+
+## Licencia y créditos
+
+Software libre bajo la **GNU GPL v3 o posterior** (ver [LICENSE](LICENSE) y [NOTICE.md](NOTICE.md)), © 2026 Coddily. Quien redistribuya una versión modificada debe hacerlo bajo la misma licencia y publicar su código fuente.
+
+Construido sobre el trabajo de la comunidad del software libre: [PRoot](https://github.com/termux/proot) y los paquetes de [Termux](https://github.com/termux), [termux-x11](https://github.com/termux/termux-x11), [Mesa](https://www.mesa3d.org/) y el trabajo de [lfdevs](https://github.com/lfdevs/mesa-for-android-container) para Adreno en contenedores, [udroid-app](https://github.com/RandomCoderOrg/udroid-app) y [proot-distro](https://github.com/termux/proot-distro).
+
+Ubuntu es una marca registrada de Canonical Ltd. y Kali Linux es una marca de OffSec Services Limited. Este proyecto no está afiliado ni respaldado por ninguna de las dos.
