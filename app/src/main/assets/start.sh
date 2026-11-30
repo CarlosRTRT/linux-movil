@@ -70,7 +70,7 @@ if [ "$SESSION" = gnome ]; then
   # Servicios que en proot no arrancan: GNOME esperaba 25 s a que caducara cada intento.
   # Sin su archivo de activación, dbus responde "no existe" al instante.
   for s in system-services/org.freedesktop.UPower system-services/org.freedesktop.PackageKit \
-           system-services/org.freedesktop.ColorManager \
+           system-services/org.freedesktop.ColorManager system-services/org.freedesktop.Accounts \
            services/org.gtk.vfs.UDisks2VolumeMonitor; do
     [ -f /usr/share/dbus-1/$s.service ] && mv /usr/share/dbus-1/$s.service /usr/share/dbus-1/$s.service.off
   done
