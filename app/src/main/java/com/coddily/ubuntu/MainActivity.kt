@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
             thread {
                 AppLog.add("# $cmd")
                 val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true)
-                pb.environment()["TMPDIR"] = File(Rootfs.dir(this), "tmp").path
+                pb.environment()["TMPDIR"] = File(Desktop.flavor.distro.dir(this), "tmp").path
                 val p = pb.start()
                 p.inputStream.bufferedReader().forEachLine(AppLog::add)
                 AppLog.add("[host exit ${p.waitFor()}]")
@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("sh")?.let { script ->
             thread {
                 AppLog.add("$ $script")
-                val code = Proot(this).shell(Rootfs.dir(this), script, AppLog::add)
+                val code = Proot(this).shell(Desktop.flavor.distro.dir(this), script, AppLog::add)
                 AppLog.add("[exit $code]")
             }
         }
@@ -211,7 +211,7 @@ class MainActivity : ComponentActivity() {
     private fun StatusCard(phase: Phase, installed: Boolean) {
         val (title, color) = when (phase) {
             Phase.Idle -> (if (installed) "Listo para usar" else "Aún no instalado") to MaterialTheme.colorScheme.outline
-            Phase.Downloading -> "Descargando Ubuntu" to Orange
+            Phase.Downloading -> "Descargando ${Desktop.flavor.distro.title}" to Orange
             Phase.Installing -> "Instalando el escritorio" to Orange
             Phase.Starting -> "Arrancando" to Orange
             Phase.Ready -> "En marcha" to Green

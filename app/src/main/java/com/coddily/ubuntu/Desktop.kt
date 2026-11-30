@@ -24,13 +24,15 @@ import kotlin.random.asKotlinRandom
 
 enum class Phase { Idle, Downloading, Installing, Starting, Ready, Error }
 
-/** Los dos escritorios que se pueden elegir. Comparten el mismo Ubuntu; cada uno instala sus paquetes. */
-enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String) {
-    Xfce("XFCE", "Ligero y rápido. Arranca en segundos.", "setup.sh", "root/.setup-done"),
+/** Escritorios que se pueden elegir. Los de Ubuntu comparten su sistema; Kali tiene el suyo. */
+enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String, val distro: Distro) {
+    Xfce("Ubuntu XFCE", "Ligero y rápido. Arranca en segundos.", "setup.sh", "root/.setup-done", Distro.Ubuntu),
     Gnome("Ubuntu GNOME", "El escritorio original de Ubuntu, con su dock, sus animaciones y su estilo. Usa más memoria que XFCE.",
-        "setup-gnome.sh", "root/.setup-gnome-done");
+        "setup-gnome.sh", "root/.setup-gnome-done", Distro.Ubuntu),
+    Kali("Kali Linux", "Distribución para seguridad y pruebas de penetración, con escritorio XFCE. Sistema aparte (otros ~4 GB).",
+        "setup-kali.sh", "root/.setup-kali-done", Distro.Kali);
 
-    fun installed(ctx: Context) = File(Rootfs.dir(ctx), marker).exists()
+    fun installed(ctx: Context) = File(distro.dir(ctx), marker).exists()
 }
 
 /** Estado del escritorio, observado por la UI. */
@@ -95,15 +97,16 @@ class DesktopService : Service() {
 
     private fun work() {
         AppLog.add(">> Servicio iniciado")
-        val root = Rootfs.dir(this)
+        val flavor = Desktop.flavor
+        val distro = flavor.distro
+        val root = distro.dir(this)
         val proot = Proot(this)
         Desktop.killAll() // restos de una sesión anterior
         AppLog.add(">> proot preparado")
-        if (!Rootfs.installed(this)) {
-            set(Phase.Downloading, "Descargando Ubuntu…", 0f)
-            Rootfs.install(this, AppLog::add) { Desktop.progress = it }
+        if (!distro.installed(this)) {
+            set(Phase.Downloading, "Descargando ${distro.title}…", 0f)
+            distro.install(this, AppLog::add) { Desktop.progress = it }
         }
-        val flavor = Desktop.flavor
         if (!flavor.installed(this)) {
             set(Phase.Installing, "Instalando ${flavor.title}…")
             copyAsset(flavor.setup, root)
@@ -122,7 +125,7 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
         }
-        set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME…" else "Arrancando el escritorio…")
+        set(Phase.Starting, "Arrancando ${flavor.title}…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)
         // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
