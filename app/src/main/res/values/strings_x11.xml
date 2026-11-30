@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textos de la pantalla del escritorio (termux-x11 integrado) en español. Reemplazan a los del
+     módulo :lorie al fusionar recursos, sin tocar el submódulo. -->
+<resources>
+    <string name="lorie_app_name">Ubuntu Móvil</string>
+
+    <string name="not_connected">Sin conexión</string>
+    <string name="no_server_signal">El servidor X no responde</string>
+    <string name="preferences_button_text">Ajustes</string>
+    <string name="help_button_text">Ayuda</string>
+    <string name="exit_button_text">Salir</string>
+    <string name="displays_button_text">Pantallas</string>
+    <string name="displays_dialog_title">Pantallas</string>
+    <string name="displays_dialog_empty">No hay otras pantallas abiertas</string>
+    <string name="extra_keys_config_desc">Aquí puedes definir la barra de teclas extra igual que en la app Termux (lee <a href="http://wiki.termux.com/wiki/Touch_Keyboard#Extra_Keys_Row">esto</a>) y más \n
+P. ej. <b>META</b> para la <i>tecla META</i>, \n
+<b>KEYBOARD</b> para <i>mostrar u ocultar el teclado</i>, \n
+<b>PREFERENCES</b> para <i>abrir los ajustes</i>, \n
+<b>MOUSE_HELPER</b> para <i>mostrar u ocultar los botones del ratón</i>, \n
+<b>STYLUS_HELPER</b> para <i>mostrar u ocultar las opciones de clic del lápiz</i>, \n
+<b>ZOOM_IN</b> para <i>acercar</i>, \n
+<b>ZOOM_OUT</b> para <i>alejar</i>, \n
+<b>ZOOM_RESET</b> para <i>restablecer el zoom</i>, \n
+<b>EXIT</b> para <i>salir de la app</i>.</string>
+    <string name="lorie_notification_content_text">Desliza hacia abajo para ver las opciones</string>
+    <string name="lorie_notification_open_preferences">Ajustes</string>
+    <string name="lorie_notification_exit">Salir</string>
+    <string name="lorie_notification_restart_activity">Reiniciar</string>
+    <string name="lorie_notification_toggle_soft_keyboard">Teclado</string>
+    <string name="lorie_notification_toggle_additional_key_bar">Barra de teclas</string>
+    <string name="lorie_notification_release_pointer_and_keyboard_capture">Liberar ratón y teclado</string>
+    <string name="lorie_notification_toggle_fullscreen">Pantalla completa</string>
+
+    <string name="lorie_pref_main">Ajustes</string>
+    <string name="lorie_pref_output">Pantalla</string>
+    <string name="lorie_pref_pointer">Ratón y táctil</string>
+    <string name="lorie_pref_kbd">Teclado</string>
+    <string name="lorie_pref_other">Otros</string>
+    <string name="lorie_pref_version">Versión</string>
+    <string name="lorie_pref_ekbar">Barra de teclas extra</string>
+    <string name="lorie_pref_userActions">Respuesta a gestos y botones</string>
+
+    <string name="lorie_pref_displayResolutionMode">Modo de resolución</string>
+    <string name="lorie_pref_displayScale">Escala de la pantalla, %</string>
+    <string name="lorie_pref_displayResolutionExact">Resolución</string>
+    <string name="lorie_pref_displayResolutionCustom">Resolución</string>
+    <string name="lorie_pref_displayFilteringMode">Filtrado de la imagen</string>
+    <string name="lorie_pref_adjustResolution">Ajustar la resolución a la orientación de la pantalla</string>
+    <string name="lorie_pref_displayStretch">Estirar para llenar la pantalla</string>
+    <string name="lorie_pref_Reseed">Redimensionar mientras el teclado está abierto</string>
+    <string name="lorie_pref_Reseed_summary">El tamaño del escritorio se ajusta mientras el teclado en pantalla está abierto.</string>
+    <string name="lorie_pref_PIP">Modo imagen en imagen</string>
+    <string name="lorie_pref_PIP_summary">Mostrar la app en una ventana flotante al pulsar Inicio o Recientes</string>
+    <string name="lorie_pref_fullscreen">Pantalla completa</string>
+    <string name="lorie_pref_fullscreen_summary">Ocultar las barras del sistema</string>
+    <string name="lorie_pref_forceOrientation">Orientación de la pantalla</string>
+    <string name="lorie_pref_hideCutout">Ocultar el recorte de la cámara (si hay)</string>
+    <string name="lorie_pref_screenIdleTimeout">Apagado de la pantalla por inactividad</string>
+
+    <string name="lorie_pref_touchMode">Modo de entrada táctil</string>
+    <string name="lorie_pref_scaleTouchpad">Aplicar la escala de pantalla al touchpad</string>
+    <string name="lorie_pref_showStylusClickOverride">Mostrar opciones de clic del lápiz</string>
+    <string name="lorie_pref_showStylusClickOverride_summary">Elegir clic izquierdo, central o derecho al tocar con el lápiz (solo lápiz)</string>
+    <string name="lorie_pref_stylusIsMouse">Usar el lápiz como ratón</string>
+    <string name="lorie_pref_stylusIsMouse_summary">El lápiz solo mueve el cursor y hace clics, sin presión, ángulo ni inclinación.</string>
+    <string name="lorie_pref_stylusButtonContactModifierMode">Botón del lápiz solo al tocar</string>
+    <string name="lorie_pref_stylusButtonContactModifierMode_summary">Envía el clic derecho o central solo cuando el lápiz toca la pantalla con el botón pulsado.</string>
+    <string name="lorie_pref_showMouseHelper">Mostrar botones del ratón en pantalla</string>
+    <string name="lorie_pref_showMouseHelper_summary">Botones del ratón para usar con el touchpad</string>
+    <string name="lorie_pref_pointerCapture">Capturar ratones externos cuando se pueda</string>
+    <string name="lorie_pref_pointerCapture_summary">Recibir todos los eventos del ratón físico. El puntero vuelve a Android al pulsar Esc.</string>
+    <string name="lorie_pref_transformCapturedPointer">Transformar los movimientos del ratón capturado</string>
+    <string name="lorie_pref_invertScrolling">Invertir el desplazamiento</string>
+    <string name="lorie_pref_invertScrolling_summary">Invierte la dirección de la rueda del ratón y del desplazamiento con el touchpad.</string>
+    <string name="lorie_pref_capturedPointerSpeedFactor">Velocidad del ratón capturado, %</string>
+    <string name="lorie_pref_tapToMove">Tocar para mover el cursor (touchpad)</string>
+    <string name="lorie_pref_ignoreGamepadEvents">Ignorar mandos de juego</string>
+    <string name="lorie_pref_ignoreGamepadEvents_summary">No enviar al escritorio los eventos de mandos y joysticks</string>
+    <string name="lorie_pref_zoomFollowsCursor">Seguir al cursor con el zoom activo</string>
+
+    <string name="lorie_pref_showAdditionalKbd">Mostrar la barra de teclas extra</string>
+    <string name="lorie_pref_showAdditionalKbd_summary">Teclas adicionales (Esc, Ctrl, Alt, flechas…).</string>
+    <string name="lorie_pref_showIMEWhileExternalConnected">Teclado en pantalla con teclado físico</string>
+    <string name="lorie_pref_showIMEWhileExternalConnected_summary">Mostrar el teclado en pantalla aunque haya un teclado físico conectado.</string>
+    <string name="lorie_pref_preferScancodes">Preferir códigos de tecla físicos</string>
+    <string name="lorie_pref_preferScancodes_summary">El escritorio maneja la distribución del teclado físico (con sus ajustes o setxkbmap).</string>
+    <string name="lorie_pref_hardwareKbdScancodesWorkaround">Corrección de códigos del teclado físico</string>
+    <string name="lorie_pref_hardwareKbdScancodesWorkaround_summary">Arregla los códigos de tecla en algunos dispositivos. Puede fallar con varias distribuciones.</string>
+    <string name="lorie_pref_dexMetaKeyCapture">Capturar atajos del sistema</string>
+    <string name="lorie_pref_dexMetaKeyCapture_summary">Solo Samsung DeX. Permite usar &quot;Alt+F4&quot;, &quot;Meta+D&quot;, &quot;Meta+E&quot;, etc.</string>
+    <string name="lorie_pref_enableAccessibilityService">Activar el servicio de accesibilidad para capturar atajos del sistema (manual).</string>
+    <string name="lorie_pref_enableAccessibilityService_summary">Abrir los ajustes de accesibilidad.</string>
+    <string name="lorie_pref_enableAccessibilityServiceAutomatically">Activar el servicio de accesibilidad para capturar atajos del sistema (automático).</string>
+    <string name="lorie_pref_enableAccessibilityServiceAutomatically_summary">Requiere el permiso WRITE_SECURE_SETTINGS.</string>
+    <string name="lorie_pref_pauseKeyInterceptingWithEsc">Pausar la captura de teclas con Esc</string>
+    <string name="lorie_pref_filterOutWinkey">No capturar la tecla Windows (Meta/Mod4).</string>
+    <string name="lorie_pref_filterOutWinkey_summary">Permite usar los atajos de DeX mientras se capturan teclas. Requiere el servicio de accesibilidad.</string>
+    <string name="lorie_pref_enforceCharBasedInput">Forzar entrada por caracteres</string>
+    <string name="lorie_pref_enforceCharBasedInput_summary">Desactiva sugerencias, texto predictivo e idiomas CJK</string>
+
+    <string name="lorie_pref_clipboardEnable">Compartir el portapapeles</string>
+    <string name="lorie_pref_requestNotificationPermission">Pedir permiso de notificaciones</string>
+    <string name="lorie_pref_xrMode">Modo XR de Meta Oculus</string>
+    <string name="lorie_pref_configureResponseToUserActions">Configurar la respuesta a gestos y botones</string>
+    <string name="lorie_pref_storeSecondaryDisplayPreferencesSeparately">Ajustes separados para pantallas secundarias</string>
+    <string name="lorie_pref_storeSecondaryDisplayPreferencesSeparately_summary">Abre esta pantalla en la pantalla que quieras configurar</string>
+
+    <string name="lorie_pref_adjustHeightForEK">Que la barra de teclas no tape el escritorio</string>
+    <string name="lorie_pref_useTermuxEKBarBehaviour">Soltar las teclas especiales después de cada pulsación</string>
+    <string name="lorie_pref_useTermuxEKBarBehaviour_summary">Mantén pulsada una tecla especial para fijarla</string>
+    <string name="lorie_pref_ekbarPosition">Posición</string>
+    <string name="lorie_pref_ekbarPositionIgnoreOrientation">Mantener la posición al girar el dispositivo</string>
+    <string name="lorie_pref_opacityEKBar">Opacidad de la barra de teclas, %</string>
+    <string name="lorie_pref_extra_keys_config">Configurar la barra de teclas</string>
+
+    <string name="lorie_pref_swipeUpAction">Deslizar tres dedos hacia arriba</string>
+    <string name="lorie_pref_swipeDownAction">Deslizar tres dedos hacia abajo</string>
+    <string name="lorie_pref_volumeUpAction">Subir volumen</string>
+    <string name="lorie_pref_volumeDownAction">Bajar volumen</string>
+    <string name="lorie_pref_backButtonAction">Botón Atrás</string>
+    <string name="lorie_pref_notificationTapAction">Tocar la notificación</string>
+    <string name="lorie_pref_notificationButton0Action">Primer botón de la notificación</string>
+    <string name="lorie_pref_notificationButton1Action">Segundo botón de la notificación</string>
+    <string name="lorie_pref_mediaKeysAction">Teclas multimedia</string>
+
+    <string name="lorie_pref_summary_requiresExactOrCustom">Requiere que el modo de resolución sea "exact" o "custom"</string>
+    <string name="lorie_pref_summary_requiresIntercepting">Requiere capturar atajos del sistema con DeX o con el servicio de accesibilidad</string>
+    <string name="lorie_pref_summary_requiresTrackpadAndNative">Requiere el modo táctil "Trackpad" y un modo de resolución distinto de "native"</string>
+    <string name="lorie_pref_summary_screenIdleTimeoutConflict">⚠️ El apagado de pantalla del sistema (%s) es mayor y tiene prioridad</string>
+    <string name="lorie_pref_screenIdleTimeoutSystem">Sistema (%s)</string>
+</resources>
