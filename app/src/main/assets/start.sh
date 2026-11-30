@@ -48,17 +48,16 @@ fi
 chmod +x /usr/local/bin/gpu
 
 if [ "$SESSION" = gnome ]; then
-  # Velocidad: todo se dibuja por software, así que nada de animaciones ni de la extensión de
-  # iconos de escritorio (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
+  # Animaciones solo con la GPU (por CPU/VNC van a tirones). Sin la extensión de iconos de escritorio
+  # (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
+  ANIM=false; [ "$PANTALLA" = x11 ] && [ -f /root/.gpu-done ] && ANIM=true
   O=/usr/share/glib-2.0/schemas/99_ubuntu-movil.gschema.override
-  if [ ! -f $O ]; then
-    printf '%s\n' '[org.gnome.desktop.interface]' 'enable-animations=false' \
-      '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
-      '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
-      '[org.gnome.desktop.search-providers]' 'disable-external=true' \
-      '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" > $O
-    glib-compile-schemas /usr/share/glib-2.0/schemas
-  fi
+  printf '%s\n' '[org.gnome.desktop.interface]' "enable-animations=$ANIM" \
+    '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
+    '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
+    '[org.gnome.desktop.search-providers]' 'disable-external=true' \
+    '[org.gnome.shell]' "disabled-extensions=['ding@rastersoft.com']" > /tmp/override
+  cmp -s /tmp/override $O || { mv /tmp/override $O; glib-compile-schemas /usr/share/glib-2.0/schemas; }
   # Sin systemd: que GNOME no busque logind ni sesiones de systemd
   rm -rf /run/systemd/seats
   # rfkill y power no tienen hardware que manejar en proot y tumbarían la sesión
