@@ -59,7 +59,18 @@ object X11 {
     }
 
     /** Abre la pantalla del escritorio (la actividad de termux-x11 integrada). */
-    fun show(ctx: Context) = ctx.startActivity(
-        Intent().setClassName(ctx, "com.termux.x11.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    )
+    fun show(ctx: Context) {
+        // Primera vez: como se veía en VNC. Después se respeta lo que el usuario cambie en sus ajustes.
+        val p = ctx.getSharedPreferences("${ctx.packageName}_preferences", Context.MODE_PRIVATE)
+        if (!p.getBoolean("movil_defaults", false)) p.edit()
+            .putBoolean("fullscreen", true)
+            .putBoolean("hideCutout", true)
+            .putString("forceOrientation", "landscape")
+            .putBoolean("additionalKbdVisible", false) // vuelve deslizando hacia abajo; atrás = teclado
+            .putString("displayResolutionMode", "scaled")
+            .putInt("displayScale", 160) // 3088x1440 -> 1930x900, igual que en VNC
+            .putBoolean("movil_defaults", true)
+            .apply()
+        ctx.startActivity(Intent().setClassName(ctx, "com.termux.x11.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }

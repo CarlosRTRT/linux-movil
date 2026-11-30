@@ -11,6 +11,9 @@ subprojects {
     configurations.all {
         resolutionStrategy.eachDependency {
             if (requested.group == "androidx.lifecycle") useVersion("2.10.0")
+            // y kotlin-stdlib 2.4 (es Java puro): nuestro compilador Kotlin 2.3 no lee esa versión
+            if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib"))
+                useVersion("2.3.21")
         }
     }
     plugins.withId("com.android.library") {
