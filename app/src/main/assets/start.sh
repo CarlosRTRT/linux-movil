@@ -37,11 +37,14 @@ for a in tracker-miner-fs-3 update-notifier ubuntu-advantage-notification geoclu
   printf '[Desktop Entry]\nType=Application\nHidden=true\n' > /root/.config/autostart/$a.desktop
 done
 
-# GPU del teléfono vía virgl (la app arranca el servidor). Medido en S23: 8-22x más rápida en 3D
-# pesado, pero cada cuadro mostrado se copia de vuelta: en 2D ligero pierde contra la CPU y con
-# GNOME entero no arranca antes y deja media pantalla negra. Así que el escritorio va por CPU
-# y `gpu <programa>` lanza apps 3D (juegos, Blender, WebGL…) con la GPU.
-printf '#!/bin/sh\n# Ejecuta un programa con la GPU del teléfono (virgl) si está disponible\n[ -S /tmp/.virgl_test ] && export GALLIUM_DRIVER=virpipe\nexec "$@"\n' > /usr/local/bin/gpu
+# `gpu <programa>`: lanza un programa con la GPU del teléfono.
+# x11: driver nativo de la Adreno (útil en GNOME, cuyo escritorio va por CPU; ver abajo).
+# vnc: virgl (la app arranca su servidor); cada cuadro se copia de vuelta, solo compensa en 3D.
+if [ "$PANTALLA" = x11 ]; then
+  printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl\ncase "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in Adreno740*) export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc ;; esac\nexec "$@"\n' > /usr/local/bin/gpu
+else
+  printf '#!/bin/sh\n# Ejecuta un programa con la GPU del teléfono (virgl) si está disponible\n[ -S /tmp/.virgl_test ] && export GALLIUM_DRIVER=virpipe\nexec "$@"\n' > /usr/local/bin/gpu
+fi
 chmod +x /usr/local/bin/gpu
 
 if [ "$SESSION" = gnome ]; then
@@ -64,7 +67,21 @@ if [ "$SESSION" = gnome ]; then
   sed '/<user>/d' /usr/share/dbus-1/system.conf > /etc/dbus-1/proot-system.conf
   mkdir -p /run/dbus; rm -f /run/dbus/pid /run/dbus/system_bus_socket
   dbus-daemon --config-file=/etc/dbus-1/proot-system.conf --fork
+  # Servicios que en proot no arrancan: GNOME esperaba 25 s a que caducara cada intento.
+  # Sin su archivo de activación, dbus responde "no existe" al instante.
+  for s in system-services/org.freedesktop.UPower system-services/org.freedesktop.PackageKit \
+           system-services/org.freedesktop.ColorManager \
+           services/org.gtk.vfs.UDisks2VolumeMonitor; do
+    [ -f /usr/share/dbus-1/$s.service ] && mv /usr/share/dbus-1/$s.service /usr/share/dbus-1/$s.service.off
+  done
   export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu XDG_SESSION_TYPE=x11 GNOME_SHELL_SESSION_MODE=ubuntu
+  # El compositor de GNOME no logra convertir las ventanas en texturas de la Adreno sobre termux-x11
+  # (salen vacías o con ruido, por GLX y por EGL): GNOME compone por CPU. Para una app, `gpu <app>`.
+  if [ "$PANTALLA" = x11 ]; then
+    unset MESA_LOADER_DRIVER_OVERRIDE FD_MESA_DEBUG TU_DEBUG; export LIBGL_ALWAYS_SOFTWARE=1
+  fi
+  # Variables de prueba sin recompilar la app
+  if [ -f /root/.session-env ]; then . /root/.session-env; echo ">> variables de prueba: $(tr '\n' ' ' < /root/.session-env)"; fi
   dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
 else
   # Sin compositor: por VNC no aporta nada y cuesta CPU; con termux-x11 deja la pantalla negra
