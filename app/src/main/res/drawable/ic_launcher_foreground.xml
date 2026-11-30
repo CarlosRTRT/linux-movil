@@ -1,35 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Un teléfono naranja con un prompt de terminal (>_). Cabe en la zona segura de 66 dp de los íconos adaptables. -->
+<!-- El símbolo de terminal (>_), grande y blanco. Cabe en la zona segura de 66 dp de los íconos adaptables. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- cuerpo del teléfono -->
-    <path
-        android:fillColor="#FFE95420"
-        android:pathData="M45,24 H63 A9,9 0 0 1 72,33 V75 A9,9 0 0 1 63,84 H45 A9,9 0 0 1 36,75 V33 A9,9 0 0 1 45,24 Z" />
-    <!-- pantalla -->
-    <path
-        android:fillColor="#FF17171B"
-        android:pathData="M45,27.5 H63 A5.5,5.5 0 0 1 68.5,33 V75 A5.5,5.5 0 0 1 63,80.5 H45 A5.5,5.5 0 0 1 39.5,75 V33 A5.5,5.5 0 0 1 45,27.5 Z" />
     <!-- > -->
     <path
-        android:pathData="M45,45 L53,53 L45,61"
+        android:pathData="M33,36 L53,52 L33,68"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.4"
+        android:strokeWidth="8.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <!-- _ -->
     <path
-        android:pathData="M56,62 L64,62"
+        android:pathData="M57,69 L75,69"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.4"
-        android:strokeLineCap="round" />
-    <!-- barra de inicio -->
-    <path
-        android:pathData="M49,75.5 L59,75.5"
-        android:strokeColor="#FF5A5A66"
-        android:strokeWidth="2"
+        android:strokeWidth="8.5"
         android:strokeLineCap="round" />
 </vector>
