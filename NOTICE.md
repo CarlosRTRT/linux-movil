@@ -25,10 +25,21 @@ publicar el código fuente correspondiente y conservar este aviso de copyright.
 Los binarios de PRoot, talloc, libandroid-shmem y virglrenderer provienen de los paquetes de
 [Termux](https://packages.termux.dev) y se ejecutan como programas independientes.
 
+## Cambios propios sobre software de terceros
+
+- `third_party/patches/termux-x11/0001-dri3-exportar-pixmaps.patch`: modificación de termux-x11 (GPL-3.0) que
+  implementa `fds_from_pixmap` de DRI3 con memoria de `/dev/dma_heap`. Parte de la idea del parche 0015 de
+  [udroid-app](https://github.com/RandomCoderOrg/udroid-app) (MIT), reescrito a medida.
+- `build-support/rootfs/gpu-select.c` (`gpu-select.so`): código propio, GPL-3.0-or-later.
+
 ## Descargado al instalar (no incluido en el APK)
 
 - Ubuntu Base 24.04 y sus paquetes, de los servidores de Canonical (licencias de cada paquete).
+- Kali Linux (sistema base de NetHunter para ARM64) y sus paquetes, de los servidores de Kali (licencias de cada paquete).
 - Mesa para contenedores Android con soporte Adreno, de
-  [lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container) (MIT).
+  [lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container) (MIT), una compilación
+  para Ubuntu 24.04 y otra para Debian testing.
+- Firefox, del repositorio APT oficial de Mozilla (MPL-2.0).
 
-Ubuntu es una marca registrada de Canonical Ltd. Este proyecto no está afiliado ni respaldado por Canonical.
+Ubuntu es una marca registrada de Canonical Ltd. y Kali Linux es una marca de OffSec Services Limited. Este proyecto
+no está afiliado ni respaldado por ninguna de las dos.
