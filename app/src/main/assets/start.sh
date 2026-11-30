@@ -38,7 +38,7 @@ for a in tracker-miner-fs-3 update-notifier ubuntu-advantage-notification geoclu
 done
 
 # `gpu <programa>`: lanza un programa con la GPU del teléfono.
-# x11: driver nativo de la Adreno (útil en GNOME, cuyo escritorio va por CPU; ver abajo).
+# x11: driver GL nativo de la Adreno (kgsl), algo más directo que Zink, que es lo que usa GNOME.
 # vnc: virgl (la app arranca su servidor); cada cuadro se copia de vuelta, solo compensa en 3D.
 if [ "$PANTALLA" = x11 ]; then
   printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl\ncase "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in Adreno740*) export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc ;; esac\nexec "$@"\n' > /usr/local/bin/gpu
@@ -75,10 +75,10 @@ if [ "$SESSION" = gnome ]; then
     [ -f /usr/share/dbus-1/$s.service ] && mv /usr/share/dbus-1/$s.service /usr/share/dbus-1/$s.service.off
   done
   export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu XDG_SESSION_TYPE=x11 GNOME_SHELL_SESSION_MODE=ubuntu
-  # El compositor de GNOME no logra convertir las ventanas en texturas de la Adreno sobre termux-x11
-  # (salen vacías o con ruido, por GLX y por EGL): GNOME compone por CPU. Para una app, `gpu <app>`.
-  if [ "$PANTALLA" = x11 ]; then
-    unset MESA_LOADER_DRIVER_OVERRIDE FD_MESA_DEBUG TU_DEBUG; export LIBGL_ALWAYS_SOFTWARE=1
+  # GNOME compone con la GPU vía Zink (OpenGL sobre el Vulkan de la Adreno): el servidor X le entrega
+  # cada ventana como dmabuf. Con el driver kgsl directo esas texturas se leen vacías, con Zink no.
+  if [ "$PANTALLA" = x11 ] && [ -f /root/.gpu-done ]; then
+    export MESA_LOADER_DRIVER_OVERRIDE=zink
   fi
   # Variables de prueba sin recompilar la app
   if [ -f /root/.session-env ]; then . /root/.session-env; echo ">> variables de prueba: $(tr '\n' ' ' < /root/.session-env)"; fi
