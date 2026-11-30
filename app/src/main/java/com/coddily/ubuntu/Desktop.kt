@@ -27,7 +27,7 @@ enum class Phase { Idle, Downloading, Installing, Starting, Ready, Error }
 /** Los dos escritorios que se pueden elegir. Comparten el mismo Ubuntu; cada uno instala sus paquetes. */
 enum class Flavor(val title: String, val blurb: String, val setup: String, val marker: String) {
     Xfce("XFCE", "Ligero y rápido. Arranca en segundos.", "setup.sh", "root/.setup-done"),
-    Gnome("Ubuntu GNOME", "El escritorio original de Ubuntu, con su dock y su estilo. Más pesado: tarda 1–2 min en arrancar y va más lento.",
+    Gnome("Ubuntu GNOME", "El escritorio original de Ubuntu, con su dock, sus animaciones y su estilo. Usa más memoria que XFCE.",
         "setup-gnome.sh", "root/.setup-gnome-done");
 
     fun installed(ctx: Context) = File(Rootfs.dir(ctx), marker).exists()
@@ -113,7 +113,7 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
         }
-        set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME (1–2 min)…" else "Arrancando el escritorio…")
+        set(Phase.Starting, if (flavor == Flavor.Gnome) "Arrancando Ubuntu GNOME…" else "Arrancando el escritorio…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)
         // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
