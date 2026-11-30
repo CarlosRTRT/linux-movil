@@ -45,7 +45,13 @@ object Desktop {
 
     fun url() = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&quality=7&compression=0&reconnect=true&show_dot=true&password=$password"
 
-    fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, DesktopService::class.java))
+    /** La UI abre el escritorio al quedar listo solo si se acaba de pedir Iniciar. */
+    @Volatile var openWhenReady = false
+
+    fun start(ctx: Context) {
+        openWhenReady = true
+        ctx.startForegroundService(Intent(ctx, DesktopService::class.java))
+    }
     fun stop(ctx: Context) = ctx.stopService(Intent(ctx, DesktopService::class.java))
 
     /** Mata todo proceso de nuestro uid salvo la app: proot y todo lo que lanzó dentro. */

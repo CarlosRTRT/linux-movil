@@ -82,7 +82,10 @@ class MainActivity : ComponentActivity() {
                 var viewer by remember { mutableStateOf(false) }
                 // Servidor X integrado: su propia pantalla (termux-x11). VNC: nuestro visor web.
                 val open = { if (Desktop.x11) X11.show(this) else viewer = true }
-                LaunchedEffect(Desktop.phase) { if (Desktop.phase == Phase.Ready) open() }
+                // Solo justo después de Iniciar: al volver a la app se queda aquí (Abrir / Detener)
+                LaunchedEffect(Desktop.phase) {
+                    if (Desktop.phase == Phase.Ready && Desktop.openWhenReady) { Desktop.openWhenReady = false; open() }
+                }
                 if (viewer && Desktop.phase == Phase.Ready) Viewer(onClose = { viewer = false })
                 else Home(
                     onPrimary = { if (Desktop.phase == Phase.Ready) open() else startAsking() },
