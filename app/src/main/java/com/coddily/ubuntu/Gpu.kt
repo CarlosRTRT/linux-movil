@@ -21,6 +21,9 @@ object Gpu {
     /** ¿Usará esta sesión la GPU? */
     fun usar() = adreno && !forzarCpu
 
+    /** El nombre tal cual lo da el kernel (puede diferir del comercial: una «Adreno 644» se anuncia como A662). */
+    fun crudo(): String = modelo ?: if (adreno) "ilegible (se detecta por /dev/kgsl-3d0)" else "sin KGSL"
+
     /** Texto corto para la pantalla principal, p. ej. «Adreno 740». */
     fun nombre(): String {
         if (!adreno) return "no es Adreno"

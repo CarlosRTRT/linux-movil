@@ -6,7 +6,7 @@
 
 La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
 
-> **Estado: versión 0.1.2, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad).
+> **Estado: versión 0.1.3, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad).
 
 <details>
 <summary><b>English summary</b></summary>
@@ -200,7 +200,7 @@ adb shell run-as com.coddily.ubuntu cat files/setup.log                         
 
 ## Colaborar
 
-**Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, adjunta el modelo del teléfono, la versión de Android y el registro (*Ver detalles técnicos* en la app, o `files/setup.log`).
+**Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
 Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno) y ver si otras GPU pueden usar su aceleración.
 

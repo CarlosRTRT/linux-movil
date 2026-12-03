@@ -2,6 +2,9 @@ package com.coddily.ubuntu
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
@@ -47,10 +50,40 @@ import kotlin.concurrent.thread
 object AppLog {
     var text by mutableStateOf("")
     private var file: File? = null
-    fun init(dir: File) { file = File(dir, "setup.log") }
+    fun init(dir: File) {
+        file = File(dir, "setup.log").also { f ->
+            // El archivo solo crecía: pasado 1 MB se queda con el final (lo reciente es lo que sirve para depurar)
+            if (f.length() > 1_000_000) runCatching { f.writeText(f.readText().takeLast(200_000)) }
+        }
+    }
     @Synchronized fun add(line: String) {
         text = (text + line + "\n").takeLast(20000)
         file?.appendText("%tT %s\n".format(System.currentTimeMillis(), line)) // con hora: para medir tiempos
+    }
+
+    /**
+     * Texto para pegar en un reporte de error: datos del teléfono y de la app, más el final del registro
+     * (del archivo, que tiene todo con hora; lo que se ve en pantalla son solo las últimas líneas).
+     * No lleva nada personal: sin números de serie, direcciones de red ni cuentas.
+     */
+    fun reporte(ctx: Context): String {
+        val mem = android.app.ActivityManager.MemoryInfo()
+        ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(mem)
+        val cabecera = buildString {
+            appendLine("Ubuntu Móvil ${BuildConfig.VERSION_NAME}")
+            appendLine("Teléfono: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            if (Build.VERSION.SDK_INT >= 31) appendLine("Procesador: ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}")
+            appendLine("GPU: ${Gpu.nombre()} · " + if (Gpu.usar()) "aceleración activada" else "sin aceleración (CPU)")
+            appendLine("GPU según el kernel: ${Gpu.crudo()}")
+            appendLine("Memoria: ${mem.totalMem shr 20} MB · espacio libre: ${ctx.filesDir.usableSpace shr 30} GB")
+            appendLine("Límite de procesos de Android: " + if (LimiteProcesos.activo(ctx)) "SIN quitar" else "quitado (o no aplica)")
+            appendLine("Escritorio elegido: ${Desktop.flavor.title} · fase: ${Desktop.phase}")
+            appendLine("Instalados: " + Flavor.entries.joinToString { "${it.title} ${if (it.installed(ctx)) "sí" else "no"}" })
+            appendLine("---- registro (final) ----")
+        }
+        val registro = runCatching { file?.readText()?.takeLast(60_000) }.getOrNull().orEmpty().ifBlank { text }
+        return cabecera + registro.ifBlank { "(registro vacío)" }
     }
 }
 
@@ -110,6 +143,8 @@ class MainActivity : ComponentActivity() {
     private fun debugHook(intent: android.content.Intent) {
         if (!BuildConfig.DEBUG) return
         intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
+        if (intent.getBooleanExtra("reporte", false)) // escribe el reporte de «Copiar registro» a files/reporte.txt
+            File(filesDir, "reporte.txt").writeText(AppLog.reporte(this))
         if (intent.hasExtra("cpu")) Gpu.forzarCpu = intent.getBooleanExtra("cpu", false) // probar el modo sin GPU
         if (intent.hasExtra("limite")) { // probar el aviso del límite de procesos
             LimiteProcesos.forzarAviso = intent.getBooleanExtra("limite", false)
@@ -252,8 +287,12 @@ class MainActivity : ComponentActivity() {
             }
 
             Spacer(Modifier.height(24.dp))
-            TextButton(onClick = { details = !details }) {
-                Text(if (details) "Ocultar detalles técnicos" else "Ver detalles técnicos")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { details = !details }) {
+                    Text(if (details) "Ocultar detalles técnicos" else "Ver detalles técnicos")
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = ::copiarRegistro) { Text("Copiar registro") }
             }
             AnimatedVisibility(details) {
                 Surface(color = Color(0xFF0E0E11), shape = RoundedCornerShape(12.dp),
@@ -370,6 +409,14 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+
+    /** Copia el reporte (datos del teléfono + registro) para pegarlo en un mensaje. */
+    private fun copiarRegistro() {
+        val reporte = AppLog.reporte(this)
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Registro de Ubuntu Móvil", reporte))
+        // Android 13 o superior ya muestra su propia confirmación al copiar; antes no
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "Registro copiado", Toast.LENGTH_SHORT).show()
     }
 
     private fun abrirOpcionesDeDesarrollador() {
