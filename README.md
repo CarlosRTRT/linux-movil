@@ -200,7 +200,7 @@ adb shell run-as com.coddily.ubuntu cat files/setup.log                         
 
 ## Colaborar
 
-**Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, adjunta el modelo del teléfono, la versión de Android y el registro (*Ver detalles técnicos* en la app, o `files/setup.log`).
+**Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
 Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno) y ver si otras GPU pueden usar su aceleración.
 
