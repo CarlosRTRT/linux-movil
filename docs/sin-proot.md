@@ -239,6 +239,64 @@ plataforma *systrap* de gVisor. Lo difícil es la traducción completa de rutas 
 componente a componente, como hace PRoot) y las señales: un programa que instale su propio manejador de SIGSYS
 (Go lo hace) habría que interceptarlo en `rt_sigaction`.
 
+## El traductor (fase 1)
+
+`build-support/traductor/traductor.c` implementa ese diseño. Va como `libtraductor.so`, un binario estático de
+~26 KB sin libc, enlazado en `0x66_0000_0000`. Se usa así:
+
+```sh
+libtraductor.so <1|0> <rootfs> <programa> <argv0> [args...]
+```
+
+El primer argumento es `1` la primera vez, para instalar el filtro, y `0` después, porque el filtro se hereda tras
+un `execve`. Para probarlo hay un lanzador, `build-support/traductor/tr.sh`, que se ejecuta desde la app con el gancho
+`--es host`.
+
+**Ya funciona, sin PRoot, sin fakechroot y con la glibc de Ubuntu sin parchear:**
+
+- `bash` y las 16 pruebas de la matriz: `find`, `tar`, `cp -r`, `rm -rf`, `ls -la`, `dpkg`, `apt-cache`, Python y
+  Perl.
+- `gcc`, incluido `gcc -static`.
+- **Binarios estáticos**, también sus llamadas directas con `syscall()`. fakechroot ni siquiera puede lanzarlos.
+- Apps gráficas sobre el servidor X de la app: `xfce4-terminal`, y `glxinfo` con la GPU (`FD740`, OpenGL 4.6).
+- **Firefox**: ventana en ~1,4 s, con sus procesos de contenido.
+
+**Rendimiento** (S23 Ultra, app en primer plano):
+
+| | PRoot | traductor | fakechroot |
+|---|---|---|---|
+| `stat` | 88 µs | 2,7-3,2 µs | 2,4-2,5 µs |
+| `fork` + `exec` de `/bin/true` | 2,11 ms | 1,07-1,13 ms | 1,12-1,13 ms |
+| 200 procesos (`bash`) | 1 282 ms | 242 ms | 262 ms |
+| `ls -R` de 5 700 entradas | 623 ms | 28 ms | 25 ms |
+
+El traductor rinde como fakechroot y no tiene sus huecos: todo se atrapa en el kernel, y eso incluye las llamadas
+internas de glibc, `RUNPATH`, `locale-archive` y `shm_open`. Si el teléfono está bloqueado, la app corre en segundo
+plano y todo va unas 5 veces más lento; hay que medir con la app en primer plano.
+
+**Lo que hubo que resolver:**
+
+| problema | causa | arreglo |
+|---|---|---|
+| la llamada repetida por la «puerta» se atrapaba sin fin | en arm64, `seccomp_data.instruction_pointer` es la instrucción siguiente al `svc` | comparar con la dirección siguiente |
+| `getcwd` devolvía la ruta de Android | `/data/user/0/<app>` y `/data/data/<app>` son la misma carpeta y el kernel usa la segunda | al arrancar, preguntar al kernel cómo nombra la raíz y quitar los dos prefijos |
+| `execvp` moría con 127 | un `execve` a una ruta inexistente relanzaba el traductor en vez de devolver ENOENT | comprobar con `faccessat` antes de relanzar |
+| Firefox no encontraba sus archivos | `/proc/self/exe` daba `/usr/bin/firefox`, que es un enlace | resolver la ruta componente a componente, siguiendo los enlaces con su texto de Ubuntu |
+| Firefox: SIGSEGV | su pila alternativa de señales es de 16 KB y el manejador usaba unos 12 KB | `traduce` sin búferes intermedios; cada caso en su propia función, con solo los búferes que necesita |
+| Firefox: SIGSYS mortal | el filtro dejaba pasar los 4 GB de `0x66_xxxx_xxxx` | dejar pasar solo el primer MB, donde está el traductor |
+| hijos de `posix_spawn` muertos por SIGSYS | `clone3` con `CLONE_CLEAR_SIGHAND` quita el manejador en el hijo | `clone3` devuelve ENOSYS; glibc usa `clone` y reinicia los manejadores con `sigaction`, que se intercepta |
+| un proceso de Firefox caído (señal 11) | los *sandbox* seccomp de sus procesos auxiliares quieren su propio manejador de SIGSYS | `MOZ_DISABLE_RDD_SANDBOX`, `…_UTILITY_…`, `…_SOCKET_PROCESS_…` y `…_GMP_SANDBOX` |
+| aviso de Android «no compatible con 16 KB» (solo en builds de depuración) | el binario estaba enlazado con páginas de 4 KB | `-z max-page-size=16384 -z separate-loadable-segments`. El aviso sigue saliendo: pendiente de revisar con la build de release |
+
+**Pendiente:**
+
+1. Integrarlo en la app en lugar de fakechroot y `fdat.so`, con `sudo` como hoy.
+2. Resolver los enlaces simbólicos en todas las rutas, no solo en `/proc/self/exe`. Así no haría falta convertir
+   los enlaces absolutos, y Kali funcionaría tal cual.
+3. Probar Go, Kali y GNOME.
+4. Los enlaces duros: hoy fakechroot+`fdat.so` los copia; el traductor todavía no.
+5. Revisar el aviso de 16 KB.
+
 ## Límites conocidos
 
 - **Programas estáticos o en Go:** hacen las llamadas al sistema sin pasar por `libc`, así que ninguna
@@ -322,3 +380,4 @@ no funciona (otro dominio de SELinux); hay que hacerlo desde la propia app.
 | `relink.sh` | convierte los enlaces absolutos en relativos |
 | `xfce-sesion.sh` | sesión XFCE con las variables de `start.sh`; mide panel y escritorio |
 | `sud.c`, `trap.c`, `statloop.c` | Syscall User Dispatch (no disponible), atrapar con seccomp y coste de `stat` |
+| `../traductor/traductor.c`, `../traductor/tr.sh` | el traductor (fase 1) y su lanzador de pruebas |
