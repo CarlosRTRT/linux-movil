@@ -193,6 +193,52 @@ Requiere la app en modo debug (gancho `--es host`) con `libglibc-ld.so` (el `ld.
 `FAKECHROOT_EXCLUDE_PATH=/dev:/proc:/sys:/data:/system:/apex` y
 `LD_PRELOAD=fdat.so:libfakechroot.so`. Hay que excluir `/data` de la traducción: si no, se rompe `cp -r`.
 
+## Experimento: atrapar llamadas al sistema sin `ptrace`
+
+`fakechroot` traduce rutas dentro de las funciones de `libc`. Por eso no ve los programas en Go, los binarios
+estáticos, las llamadas internas de glibc (idiomas, `RUNPATH`, `locale-archive`) ni las que se hacen con
+`syscall()`. La idea es atrapar las llamadas **en el kernel**, pero dentro del propio proceso y sin `ptrace`.
+
+**Syscall User Dispatch no está disponible.** `prctl(PR_SET_SYSCALL_USER_DISPATCH)` devuelve `EINVAL` en el kernel
+5.15 del S23. No lo bloquea Android (eso habría dado SIGSYS): en arm64 la función llegó en versiones más nuevas del
+kernel. Prueba: `build-support/bench/sud.c`.
+
+**seccomp con `SECCOMP_RET_TRAP` sí funciona** (`build-support/bench/trap.c`, compilado con `gcc` dentro de Ubuntu y
+ejecutado en modo rápido, con el filtro seccomp de la app):
+
+1. **El filtro de Android usa `RET_TRAP`, no `RET_KILL`.** Con un manejador de SIGSYS instalado, `setgid` y
+   `set_robust_list` no matan el proceso: el manejador recibe la señal (`si_code = SYS_SECCOMP`) y devuelve lo
+   que quiera. Las llamadas bloqueadas se podrían emular sin parchear glibc. Eso sí, el manejador tiene que estar
+   instalado antes de que arranque el cargador de glibc, que llama a `set_robust_list` antes que nada.
+2. **Una app puede añadir su propio filtro** (`PR_SET_NO_NEW_PRIVS` y `seccomp(SECCOMP_SET_MODE_FILTER)`). El
+   filtro puede mirar la dirección de la instrucción: atrapa una llamada salvo si sale de una «puerta» (un `svc`
+   propio), y así el manejador la repite sin volver a atraparse. En arm64,
+   `seccomp_data.instruction_pointer` es la dirección **siguiente** al `svc`. Con la del propio `svc`, la llamada
+   repetida se atrapa sin fin y la pila se desborda.
+
+| coste por llamada (bucle de 100 000) | |
+|---|---|
+| `getppid` directa | 234 ns |
+| `getppid` atrapada con seccomp y repetida por la puerta | 1 009 ns |
+| `stat` con PRoot | 113 000-132 000 ns |
+| `stat` en el modo rápido actual (fakechroot) | 2 100-2 200 ns |
+
+Atrapar cuesta unos 0,8 µs por llamada, el mismo orden que el modo rápido actual y unas 50 veces menos que PRoot.
+
+**Diseño que sale de aquí (pendiente):** un lanzador propio en `nativeLibraryDir` haría cuatro cosas:
+
+1. Instala el manejador de SIGSYS y el filtro: atrapar las llamadas con rutas, `execve` y las que bloquea Android.
+2. Mapea él mismo el cargador del sistema y salta a él, sin `execve`, porque `execve` borra los manejadores y el
+   filtro sigue activo.
+3. El manejador traduce las rutas y repite la llamada por la puerta.
+4. Un `execve` atrapado vuelve a pasar por el lanzador.
+
+Con esto el traductor serviría para cualquier distribución con su propia glibc (incluida Kali) y para binarios
+estáticos o en Go. También podría sustituir a fakechroot, a `fdat.so` y al parche de glibc. Es lo que hace la
+plataforma *systrap* de gVisor. Lo difícil es la traducción completa de rutas (resolver enlaces simbólicos
+componente a componente, como hace PRoot) y las señales: un programa que instale su propio manejador de SIGSYS
+(Go lo hace) habría que interceptarlo en `rt_sigaction`.
+
 ## Límites conocidos
 
 - **Programas estáticos o en Go:** hacen las llamadas al sistema sin pasar por `libc`, así que ninguna
@@ -275,3 +321,4 @@ no funciona (otro dominio de SELinux); hay que hacerlo desde la propia app.
 | `fc-prueba.sh` | matriz de comandos |
 | `relink.sh` | convierte los enlaces absolutos en relativos |
 | `xfce-sesion.sh` | sesión XFCE con las variables de `start.sh`; mide panel y escritorio |
+| `sud.c`, `trap.c`, `statloop.c` | Syscall User Dispatch (no disponible), atrapar con seccomp y coste de `stat` |
