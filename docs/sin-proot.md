@@ -334,7 +334,8 @@ archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
 3. ~~Probar Go~~ Hecho: `fzf` (escrito en Go) se instala con `sudo apt` y funciona: Go hace sus llamadas
    directamente al kernel e instala sus propios manejadores de señales. GNOME: hecho (ver «Integración en la app»).
 4. Revisar el aviso de 16 KB.
-5. VS Code (Electron): el proceso de GPU de Chromium sale con 1 al iniciarse y VS Code sigue dibujando por   software (`--use-gl=disabled`). Funciona, pero sin aceleración.
+5. VS Code (Electron): el proceso de GPU de Chromium sale con 1 al iniciarse y VS Code sigue dibujando por
+   software (`--use-gl=disabled`). Funciona, pero sin aceleración.
 
 ## Límites conocidos
 
