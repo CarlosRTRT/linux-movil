@@ -298,6 +298,8 @@ plano y todo va unas 5 veces más lento; hay que medir con la app en primer plan
 | Firefox: SIGSYS mortal | el filtro dejaba pasar los 4 GB de `0x66_xxxx_xxxx` | dejar pasar solo el primer MB, donde está el traductor |
 | hijos de `posix_spawn` muertos por SIGSYS | `clone3` con `CLONE_CLEAR_SIGHAND` quita el manejador en el hijo | `clone3` devuelve ENOSYS; glibc usa `clone` y reinicia los manejadores con `sigaction`, que se intercepta |
 | un proceso de Firefox caído (señal 11) | los *sandbox* seccomp de sus procesos auxiliares quieren su propio manejador de SIGSYS | `MOZ_DISABLE_RDD_SANDBOX`, `…_UTILITY_…`, `…_SOCKET_PROCESS_…` y `…_GMP_SANDBOX` |
+| VS Code (Electron) parecía abrir pero no mostraba nada | Chromium lanza sus procesos auxiliares con `execve("/proc/self/exe")`, y `/proc/self/exe` era el traductor: se cargaba a sí mismo con los argumentos equivocados, el proceso de GPU moría una y otra vez y Chromium abortaba | un `execve` de `/proc/self/exe` (o `/proc/<pid propio>/exe`) usa la ruta del programa |
+| `ps`, `top`, `pkill -f` y la terminal de VS Code veían «libtraductor.so 0 <rootfs> …» | la configuración del traductor viajaba en los argumentos | tras un `execve` viaja en la variable `TRADUCTOR`, que se retira antes de arrancar el programa: la línea de órdenes es la del programa |
 | aviso de Android «no compatible con 16 KB» (solo en builds de depuración) | el binario estaba enlazado con páginas de 4 KB | `-z max-page-size=16384 -z separate-loadable-segments`. El aviso sigue saliendo: pendiente de revisar con la build de release |
 
 **Enlaces simbólicos absolutos, sin convertirlos.** El kernel resuelve un enlace absoluto
@@ -332,6 +334,7 @@ archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
 3. ~~Probar Go~~ Hecho: `fzf` (escrito en Go) se instala con `sudo apt` y funciona: Go hace sus llamadas
    directamente al kernel e instala sus propios manejadores de señales. GNOME: hecho (ver «Integración en la app»).
 4. Revisar el aviso de 16 KB.
+5. VS Code (Electron): el proceso de GPU de Chromium sale con 1 al iniciarse y VS Code sigue dibujando por   software (`--use-gl=disabled`). Funciona, pero sin aceleración.
 
 ## Límites conocidos
 

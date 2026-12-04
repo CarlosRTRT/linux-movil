@@ -149,15 +149,22 @@ static i64 credencial(i64 n, i64 a, i64 b, i64 c) {
 }
 
 /* execve atrapado: volver a ejecutar este binario con el programa nuevo (sin instalar otra vez el filtro). */
+static u64 cpy(char *d, const char *s);
 static i64 reejecuta(const char *prog, char *const *argv, char *const *envp, char *modo) {
-    u64 n = 0; while (argv && argv[n]) n++;
-    u64 tam = (n + 6) * sizeof(char *);
+    u64 n = 0, ne = 0; while (argv && argv[n]) n++; while (envp && envp[ne]) ne++;
+    u64 tam = (n + ne + 4) * sizeof(char *) + RUTA * 2;
     char **nv = (char **)S6(SYS_mmap, 0, tam, 3 /* RW */, 0x22 /* PRIVATE|ANON */, -1, 0);
     if ((i64)nv < 0 && (i64)nv > -4096) return (i64)nv;
-    nv[0] = yo; nv[1] = modo; nv[2] = raiz; nv[3] = (char *)prog;
-    if (n == 0) { nv[4] = (char *)prog; nv[5] = NULL; }
-    else { for (u64 i = 0; i < n; i++) nv[4 + i] = argv[i]; nv[4 + n] = NULL; }
-    i64 r = S3(SYS_execve, yo, nv, envp);
+    char **nenv = nv + n + 2, *conf_tr = (char *)(nenv + ne + 2);
+    if (n == 0) { nv[0] = (char *)prog; nv[1] = NULL; } else { for (u64 i = 0; i < n; i++) nv[i] = argv[i]; nv[n] = NULL; }
+    /* TRADUCTOR=modo\x1frootfs\x1fprograma (la que hubiera, fuera) */
+    u64 k = cpy(conf_tr, "TRADUCTOR="); k += cpy(conf_tr + k, modo); conf_tr[k++] = 0x1f;
+    k += cpy(conf_tr + k, raiz); conf_tr[k++] = 0x1f;
+    if (k + slen(prog) + 1 >= RUTA * 2) { S2(SYS_munmap, nv, tam); return -36; }
+    cpy(conf_tr + k, prog);
+    u64 j = 0; for (u64 i = 0; i < ne; i++) if (!prefijo(envp[i], "TRADUCTOR=")) nenv[j++] = envp[i];
+    nenv[j++] = conf_tr; nenv[j] = NULL;
+    i64 r = S3(SYS_execve, yo, nv, nenv);
     S2(SYS_munmap, nv, tam);
     return r;
 }
@@ -332,8 +339,20 @@ NI static i64 socket_unix(i64 n, i64 a, i64 b, i64 c) { /* bind/connect con ruta
     }
     return S3(n, a, b, c);
 }
+/* ¿p es /proc/self/exe o /proc/<nuestro pid>/exe? El de verdad es este binario, no el programa. */
+static int es_mi_exe(const char *p) {
+    if (!p || !prefijo(p, "/proc/")) return 0;
+    if (igual(p, "/proc/self/exe") || igual(p, "/proc/thread-self/exe")) return 1;
+    i64 pid = S0(172 /* getpid */); char n[32]; int k = 0; char d[20]; int m = 0;
+    do { d[m++] = (char)('0' + pid % 10); pid /= 10; } while (pid);
+    memcpy(n, "/proc/", 6); k = 6; while (m) n[k++] = d[--m]; memcpy(n + k, "/exe", 5);
+    return igual(p, n);
+}
 NI static i64 ejecuta(i64 a, i64 b, i64 c) { /* si no existe o no es ejecutable, el error al programa (execvp prueba el resto del PATH) */
     char t[RUTA]; const char *prog = (const char *)a;
+    /* Chromium (VS Code, Electron) lanza sus procesos auxiliares ejecutando /proc/self/exe: es el programa, no
+     * este traductor (que se cargaba a sí mismo con los argumentos equivocados). */
+    if (es_mi_exe(prog)) prog = exe;
     i64 r = S4(SYS_faccessat, -100, traduce(prog, t), 1 /* X_OK */, 0);
     struct trabajo *w = NULL;
     if (reintentable(r) && (w = pide()) && resuelta(prog, 1, w)) { /* el traductor nuevo recibe la ruta resuelta */
@@ -629,8 +648,19 @@ static void cliente(char **args, i64 n) {
 __attribute__((used)) void principal(u64 *sp) {
     i64 argc = (i64)sp[0]; char **argv = (char **)(sp + 1); char **envp = argv + argc + 1;
     u64 *aux = (u64 *)envp; while (*aux) aux++; aux++;
-    if (argc < 5) muere("uso: libtraductor.so <1|0> <rootfs> <programa> <argv0> [args...]");
-    copia(yo, argv[0]); copia(raiz, argv[2]); nraiz = slen(raiz);
+    /* Configuración: la primera vez, en los argumentos (<1> <rootfs> <programa> <argv0> args...); tras un execve
+     * atrapado, en la variable TRADUCTOR (modorootfsprograma), que se retira: así la línea de órdenes del
+     * proceso (ps, top, pkill -f, el nombre de la terminal en VS Code) es exactamente la del programa. */
+    char *modo = 0, *prog0 = 0, **pargv = argv + 4; i64 pargc = argc - 4; const char *r0 = 0;
+    for (char **e = envp; *e; e++) if (prefijo(*e, "TRADUCTOR=")) {
+        char *v = *e + 10; modo = v; while (*v && *v != 0x1f) v++; if (*v) *v++ = 0;
+        r0 = v; while (*v && *v != 0x1f) v++; if (*v) *v++ = 0; prog0 = v;
+        for (char **f = e; *f; f++) f[0] = f[1]; /* fuera del entorno del programa */
+        pargv = argv; pargc = argc; break;
+    }
+    if (!modo) { if (argc < 5) muere("uso: libtraductor.so <1|0> <rootfs> <programa> <argv0> [args...]"); modo = argv[1]; r0 = argv[2]; prog0 = argv[3]; }
+    { const char *f = argv[0]; for (u64 *a = aux; a[0]; a += 2) if (a[0] == AT_EXECFN) f = (const char *)a[1]; copia(yo, f); }
+    copia(raiz, r0); nraiz = slen(raiz);
     { u64 k = nraiz; while (k > 0 && raiz[k - 1] != '/') k--; memcpy(shm, raiz, k); memcpy(shm + k, "shm", 4);
       memcpy(sock, raiz, k); memcpy(sock + k, "sudo.sock", 10); memcpy(conf, raiz, k); memcpy(conf + k, "sudo-proot", 11); }
     { /* cómo nombra el kernel la raíz (/data/user/0/x y /data/data/x son la misma carpeta) */
@@ -647,16 +677,16 @@ __attribute__((used)) void principal(u64 *sp) {
     struct ksa k = { (void *)manejador, SA_SIGINFO | SA_ONSTACK | SA_RESTART, NULL, 0 };
     if (S4(SYS_rt_sigaction, SIGSYS, &k, 0, 8)) muere("sigaction");
     u64 desbloquear = BIT_SIGSYS; S4(SYS_rt_sigprocmask, 1 /* SIG_UNBLOCK */, &desbloquear, 0, 8);
-    if (argv[1][0] == 's') cliente(argv + 5, argc - 5);       /* sudo (argv[4] es «sudo») */
-    if (argv[1][0] == '1') { servidor(); instala_filtro(); } /* el servidor de sudo, antes del filtro */
+    if (modo[0] == 's') cliente(pargv + 1, pargc - 1);         /* sudo (pargv[0] es «sudo») */
+    if (modo[0] == '1') { servidor(); instala_filtro(); }      /* el servidor de sudo, antes del filtro */
 
     /* programa: scripts con #! pasan por su intérprete */
     char interp[RUTA], arg[RUTA], prog[RUTA];
-    char **resto = argv + 4; i64 nresto = argc - 4; /* argv0 y los argumentos */
-    copia(prog, argv[3]);
+    char **resto = pargv; i64 nresto = pargc; /* argv0 y los argumentos */
+    copia(prog, prog0);
     char *extra[3]; int nextra = 0;
     if (shebang(prog, interp, arg)) { /* intérprete [argumento] script args... (el argv0 del script se descarta) */
-        extra[nextra++] = interp; if (arg[0]) extra[nextra++] = arg; extra[nextra++] = argv[3];
+        extra[nextra++] = interp; if (arg[0]) extra[nextra++] = arg; extra[nextra++] = prog0;
         copia(prog, interp); resto++; nresto--;
     }
     { struct trabajo *w = pide(); if (w && canoniza(prog, 1, w)) copia(exe, w->ruta); else copia(exe, prog); suelta(w); }
