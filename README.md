@@ -128,7 +128,7 @@ Todo el proceso —qué restricciones tiene Android, cada problema encontrado y 
 ### La GPU
 
 - **Mesa para contenedores Android** ([lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container)): `freedreno` (OpenGL nativo sobre KGSL) y `Turnip` (Vulkan). Una compilación para Ubuntu 24.04 y otra para Debian testing (la base de Kali). Se descarga al instalar, se verifica su SHA-256 y se **retiene** (`apt-mark hold`) para que una actualización del sistema no la pise.
-- **Adreno 740:** la compresión de memoria UBWC hacía parpadear la pantalla; con `FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc` va estable al mismo ritmo (lfdevs/mesa-for-android-container#99).
+- **Sin compresión UBWC en todas las Adreno:** hacía parpadear la pantalla (en la 740 y en la 644 con GNOME); con `FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc` va estable al mismo ritmo (lfdevs/mesa-for-android-container#99).
 - **GNOME compone con Zink** (OpenGL sobre el Vulkan de Turnip): con el driver GL `kgsl` directo las texturas de ventana que entrega el servidor X se leen vacías. Pero las **apps usan `kgsl`**, porque con Zink las apps GTK4 dejaban restos al redimensionar. Lo decide por proceso [`gpu-select.so`](build-support/rootfs/gpu-select.c), una librería de 3,6 KB cargada con `LD_PRELOAD` (Zink para `gnome-shell`, `kgsl` para el resto).
 - `MESA_VK_WSI_PRESENT_MODE=immediate`: en modo FIFO, GNOME esperaba para siempre la confirmación de presentación del servidor X y se congelaba.
 - Comando `gpu <programa>` para lanzar algo con la GPU a mano.
