@@ -158,21 +158,133 @@ static i64 reejecuta(const char *prog, char *const *argv, char *const *envp) {
     return r;
 }
 
+/* ---------- enlaces simbólicos absolutos ----------
+ * El kernel resuelve un enlace absoluto (/usr/bin/cc -> /etc/alternatives/cc) contra la raíz de Android. Si la
+ * llamada falla con ENOENT, ENOTDIR o ELOOP, se resuelve la ruta componente a componente con los textos de los
+ * enlaces (rutas de Ubuntu) y se reintenta. Solo en ese caso: en el normal no cuesta nada (PRoot resuelve siempre,
+ * y por eso un stat le cuesta 88 µs). La memoria se pide con mmap: el manejador puede ir en pilas de 16 KB. */
+struct trabajo { char ruta[RUTA], hecho[RUTA], t[RUTA], dest[RUTA], nuevo[RUTA], real[RUTA]; };
+static struct trabajo *pide(void) {
+    i64 m = S6(SYS_mmap, 0, sizeof(struct trabajo), 3, 0x22, -1, 0);
+    return (m < 0 && m > -4096) ? NULL : (struct trabajo *)m;
+}
+static void suelta(struct trabajo *w) { if (w) S2(SYS_munmap, w, sizeof *w); }
+static int reintentable(i64 r) { return r == -2 /* ENOENT */ || r == -20 /* ENOTDIR */ || r == -40 /* ELOOP */; }
+static u64 cpy(char *d, const char *s) { u64 l = slen(s); memcpy(d, s, l + 1); return l; }
+
+/* Ruta de Ubuntu sin enlaces en w->ruta (el último, solo si seguir). Devuelve 0 si no se pudo. */
+static int canoniza(const char *entrada, int seguir, struct trabajo *w) {
+    if (slen(entrada) >= RUTA) return 0;
+    if (entrada[0] != '/') { /* relativa: al directorio actual, en ruta de Ubuntu */
+        i64 l = S2(SYS_getcwd, w->t, RUTA); if (l <= 0) return 0;
+        l = destraduce(w->t, l - 1); if ((u64)l + 2 + slen(entrada) >= RUTA) return 0;
+        w->t[l] = '/'; cpy(w->t + l + 1, entrada); cpy(w->ruta, w->t);
+    } else cpy(w->ruta, entrada);
+    for (int vueltas = 0; vueltas < 40; vueltas++) {
+        u64 k = 0; w->hecho[0] = 0; const char *s = w->ruta; int cambio = 0;
+        while (*s) {
+            while (*s == '/') s++;
+            const char *c = s; while (*s && *s != '/') s++;
+            u64 l = (u64)(s - c);
+            if (l == 0 || (l == 1 && c[0] == '.')) continue;
+            if (l == 2 && c[0] == '.' && c[1] == '.') { while (k > 0 && w->hecho[k] != '/') k--; w->hecho[k] = 0; continue; }
+            if (k + l + 2 >= RUTA) return 0;
+            w->hecho[k] = '/'; memcpy(w->hecho + k + 1, c, l); w->hecho[k + 1 + l] = 0;
+            const char *resto = s; while (*resto == '/') resto++;
+            if (*resto || seguir) { /* el último componente solo se sigue si se pide */
+                i64 n = S4(SYS_readlinkat, -100, traduce(w->hecho, w->t), w->dest, RUTA - 1);
+                if (n > 0) { /* enlace: destino + lo que falta, y otra vuelta */
+                    w->dest[n] = 0; u64 m = 0;
+                    if (w->dest[0] != '/') { memcpy(w->nuevo, w->hecho, k); m = k; w->nuevo[m++] = '/'; }
+                    if (m + (u64)n + slen(s) + 1 >= RUTA) return 0;
+                    memcpy(w->nuevo + m, w->dest, (u64)n); m += (u64)n; cpy(w->nuevo + m, s);
+                    cpy(w->ruta, w->nuevo); cambio = 1; break;
+                }
+            }
+            k += 1 + l;
+        }
+        if (!cambio) { if (k == 0) cpy(w->ruta, "/"); else cpy(w->ruta, w->hecho); return 1; }
+    }
+    return 0;
+}
+/* Ruta real (de Android) de la versión resuelta, o NULL si no hay nada que reintentar. */
+static const char *resuelta_en(const char *p, int seguir, struct trabajo *w, i64 dirfd) {
+    /* relativas: solo al directorio actual (relativas a otro descriptor: pendiente) */
+    if (!p || !p[0] || !w || (p[0] != '/' && dirfd != -100) || !canoniza(p, seguir, w)) return NULL;
+    const char *r = traduce(w->ruta, w->real);
+    return r == w->ruta ? NULL : r;
+}
+static const char *resuelta(const char *p, int seguir, struct trabajo *w) { return resuelta_en(p, seguir, w, -100); }
+/* ¿Sigue la llamada n el último enlace? (AT_SYMLINK_NOFOLLOW = 0x100, O_NOFOLLOW = 0x8000) */
+static int sigue(i64 n, i64 c, i64 d, i64 e) {
+    switch (n) {
+    case SYS_openat: return !(c & 0x8000);
+    case SYS_newfstatat: case SYS_faccessat2: case SYS_utimensat: return !(d & 0x100);
+    case SYS_statx: return !(c & 0x100);
+    case SYS_fchownat: return !(e & 0x100);
+    case SYS_inotify_add_watch: return !(c & 0x02000000);
+    case SYS_mkdirat: case SYS_mknodat: case SYS_unlinkat: case SYS_readlinkat:
+    case SYS_lgetxattr: case SYS_llistxattr: case SYS_lsetxattr: case SYS_lremovexattr: return 0;
+    }
+    return 1;
+}
+
+/* Enlace duro imposible (Android no deja crearlos a las apps): copiar creando el destino en exclusiva. */
+static i64 copia_archivo(const char *de, const char *a) {
+    i64 in = S4(SYS_openat, -100, de, 0x80000, 0); if (in < 0) return in;
+    i64 out = S4(SYS_openat, -100, a, 0x80000 | 0x41 | 0x80 /* WRONLY|CREAT|EXCL */, 0644);
+    if (out < 0) { S1(SYS_close, in); return out; }
+    i64 m = S6(SYS_mmap, 0, 65536, 3, 0x22, -1, 0), r = 0;
+    if (m < 0 && m > -4096) r = m;
+    else { while ((r = S3(SYS_read, in, m, 65536)) > 0) if (S3(SYS_write, out, m, r) != r) { r = -28; break; } S2(SYS_munmap, m, 65536); }
+    S1(SYS_close, in); S1(SYS_close, out);
+    return r < 0 ? r : 0;
+}
+
 /* Cada caso en su propia función (noinline), con solo los búferes que necesita: el manejador puede correr en
  * pilas de señales pequeñas (las de Firefox son de 16 KB, y el kernel ya pone ahí su marco de la señal). */
 #define NI __attribute__((noinline))
 NI static i64 ruta2(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) { /* (dirfd, ruta, ...) */
-    char t[RUTA]; return sc(n, a, (i64)traduce((const char *)b, t), c, d, e, f);
+    char t[RUTA]; i64 r = sc(n, a, (i64)traduce((const char *)b, t), c, d, e, f);
+    if (reintentable(r)) {
+        struct trabajo *w = pide(); const char *q = resuelta_en((const char *)b, sigue(n, c, d, e), w, a);
+        if (q) r = sc(n, a, (i64)q, c, d, e, f);
+        suelta(w);
+    }
+    return r;
 }
 NI static i64 ruta1(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) { /* (ruta, ...) */
-    char t[RUTA]; return sc(n, (i64)traduce((const char *)a, t), b, c, d, e, f);
+    char t[RUTA]; i64 r = sc(n, (i64)traduce((const char *)a, t), b, c, d, e, f);
+    if (reintentable(r)) {
+        struct trabajo *w = pide(); const char *q = resuelta((const char *)a, sigue(n, c, d, e), w);
+        if (q) r = sc(n, (i64)q, b, c, d, e, f);
+        suelta(w);
+    }
+    return r;
 }
 NI static i64 dos_rutas(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) { /* (dirfd, ruta, dirfd, ruta, ...) */
     char t1[RUTA], t2[RUTA];
-    return sc(n, a, (i64)traduce((const char *)b, t1), c, (i64)traduce((const char *)d, t2), e, f);
+    const char *p1 = traduce((const char *)b, t1), *p2 = traduce((const char *)d, t2);
+    i64 r = sc(n, a, (i64)p1, c, (i64)p2, e, f);
+    if (reintentable(r)) { /* ninguna sigue el último enlace, salvo linkat con AT_SYMLINK_FOLLOW (0x400) */
+        struct trabajo *w = pide(); const char *q;
+        if ((q = resuelta_en((const char *)b, n == SYS_linkat && (e & 0x400), w, a))) { cpy(t1, q); p1 = t1; }
+        if ((q = resuelta_en((const char *)d, 0, w, c))) { cpy(t2, q); p2 = t2; }
+        suelta(w);
+        r = sc(n, a, (i64)p1, c, (i64)p2, e, f);
+    }
+    if (n == SYS_linkat && (r == -1 || r == -13)) /* EPERM/EACCES: Android no deja crear enlaces duros */
+        r = copia_archivo(p1, p2);
+    return r;
 }
 NI static i64 enlace(i64 a, i64 b, i64 c) { /* symlinkat: el destino es texto de Ubuntu y se guarda tal cual */
-    char t[RUTA]; return S3(SYS_symlinkat, a, b, traduce((const char *)c, t));
+    char t[RUTA]; i64 r = S3(SYS_symlinkat, a, b, traduce((const char *)c, t));
+    if (reintentable(r)) {
+        struct trabajo *w = pide(); const char *q = resuelta_en((const char *)c, 0, w, b);
+        if (q) r = S3(SYS_symlinkat, a, b, q);
+        suelta(w);
+    }
+    return r;
 }
 NI static i64 leeenlace(i64 a, i64 b, i64 c, i64 d) {
     const char *p = (const char *)b;
@@ -181,6 +293,11 @@ NI static i64 leeenlace(i64 a, i64 b, i64 c, i64 d) {
     }
     char t[RUTA], o[RUTA];
     i64 r = S4(SYS_readlinkat, a, traduce(p, t), o, sizeof o - 1);
+    if (reintentable(r)) {
+        struct trabajo *w = pide(); const char *q = resuelta_en(p, 0, w, a);
+        if (q) r = S4(SYS_readlinkat, a, q, o, sizeof o - 1);
+        suelta(w);
+    }
     if (r > 0) { o[r] = 0; r = destraduce(o, r); if (r > d) r = d; memcpy((void *)c, o, (u64)r); }
     return r;
 }
@@ -199,8 +316,16 @@ NI static i64 socket_unix(i64 n, i64 a, i64 b, i64 c) { /* bind/connect con ruta
     return S3(n, a, b, c);
 }
 NI static i64 ejecuta(i64 a, i64 b, i64 c) { /* si no existe o no es ejecutable, el error al programa (execvp prueba el resto del PATH) */
-    char t[RUTA]; i64 r = S4(SYS_faccessat, -100, traduce((const char *)a, t), 1 /* X_OK */, 0);
-    return r ? r : reejecuta((const char *)a, (char *const *)b, (char *const *)c);
+    char t[RUTA]; const char *prog = (const char *)a;
+    i64 r = S4(SYS_faccessat, -100, traduce(prog, t), 1 /* X_OK */, 0);
+    struct trabajo *w = NULL;
+    if (reintentable(r) && (w = pide()) && resuelta(prog, 1, w)) { /* el traductor nuevo recibe la ruta resuelta */
+        r = S4(SYS_faccessat, -100, w->real, 1, 0);
+        if (r == 0) prog = w->ruta;
+    }
+    if (r == 0) r = reejecuta(prog, (char *const *)b, (char *const *)c);
+    suelta(w);
+    return r;
 }
 
 static void manejador(int sig, struct sinfo *si, struct uctx *uc) {
@@ -299,11 +424,22 @@ struct phdr { u32 type, flags; u64 offset, vaddr, paddr, filesz, memsz, align; }
 #define SUBE(x) (((x) + PAGINA - 1) & ~(PAGINA - 1))
 static int error_mmap(i64 r) { return r < 0 && r > -4096; }
 
+/* Abrir una ruta de Ubuntu para leer (el programa, su ld.so, un script), resolviendo enlaces absolutos si hace falta. */
+static i64 abre(const char *ruta, char *t) {
+    i64 fd = S4(SYS_openat, -100, traduce(ruta, t), 0x80000 /* O_RDONLY|O_CLOEXEC */, 0);
+    if (reintentable(fd)) {
+        struct trabajo *w = pide(); const char *q = resuelta(ruta, 1, w);
+        if (q) fd = S4(SYS_openat, -100, q, 0x80000, 0);
+        suelta(w);
+    }
+    return fd;
+}
+
 struct cargado { u64 base, entry, phdr; u16 phnum; char interp[RUTA]; };
 
 static void carga(const char *ruta, struct cargado *c) {
     char t[RUTA];
-    i64 fd = S4(SYS_openat, -100, traduce(ruta, t), 0x80000 /* O_RDONLY|O_CLOEXEC */, 0);
+    i64 fd = abre(ruta, t);
     if (fd < 0) { escribe(ruta); muere(": no se puede abrir"); }
     struct ehdr eh; struct phdr ph[32];
     if (S4(SYS_pread64, fd, &eh, sizeof eh, 0) != sizeof eh || eh.ident[0] != 0x7f || eh.ident[1] != 'E' || eh.machine != 183)
@@ -359,45 +495,10 @@ __attribute__((noreturn)) static void salta(u64 sp, u64 entry) {
 
 static void copia(char *d, const char *s) { u64 l = slen(s); if (l >= RUTA) muere("ruta demasiado larga"); memcpy(d, s, l + 1); }
 
-/* Ruta de Ubuntu sin enlaces simbólicos, como la da el kernel en /proc/self/exe (firefox -> /usr/lib/firefox/firefox).
- * Componente a componente; cada enlace se sigue con su texto de Ubuntu (relativo o absoluto). */
-static void canonica(const char *entrada, char *sal) {
-    char p[RUTA], hecho[RUTA], t[RUTA], dest[RUTA];
-    copia(p, entrada);
-    if (p[0] != '/') { /* relativa: al directorio actual (ya en ruta de Ubuntu) */
-        i64 l = S2(SYS_getcwd, t, sizeof t); if (l <= 0) { copia(sal, entrada); return; }
-        l = destraduce(t, l - 1); if ((u64)l + 1 + slen(p) >= RUTA) { copia(sal, entrada); return; }
-        t[l] = '/'; copia(t + l + 1, p); copia(p, t);
-    }
-    for (int vueltas = 0; vueltas < 40; vueltas++) {
-        u64 k = 0; hecho[0] = 0; const char *s = p; int cambio = 0;
-        while (*s) {
-            while (*s == '/') s++;
-            const char *c = s; while (*s && *s != '/') s++;
-            u64 l = (u64)(s - c);
-            if (l == 0 || (l == 1 && c[0] == '.')) continue;
-            if (l == 2 && c[0] == '.' && c[1] == '.') { while (k > 0 && hecho[k] != '/') k--; hecho[k] = 0; continue; }
-            if (k + l + 2 >= RUTA) { copia(sal, entrada); return; }
-            hecho[k] = '/'; memcpy(hecho + k + 1, c, l); hecho[k + 1 + l] = 0;
-            i64 n = S4(SYS_readlinkat, -100, traduce(hecho, t), dest, sizeof dest - 1);
-            if (n > 0) { /* enlace: destino + lo que falta, y otra vuelta */
-                dest[n] = 0; char nuevo[RUTA]; u64 m = 0;
-                if (dest[0] != '/') { memcpy(nuevo, hecho, k); m = k; nuevo[m++] = '/'; }
-                if (m + (u64)n + slen(s) + 1 >= RUTA) { copia(sal, entrada); return; }
-                memcpy(nuevo + m, dest, (u64)n); m += (u64)n; copia(nuevo + m, s);
-                copia(p, nuevo); cambio = 1; break;
-            }
-            k += 1 + l;
-        }
-        if (!cambio) { if (k == 0) copia(sal, "/"); else copia(sal, hecho); return; }
-    }
-    copia(sal, entrada);
-}
-
 /* ¿Script con #!? Devuelve el intérprete y su argumento opcional. */
 static int shebang(const char *ruta, char *interp, char *arg) {
     char t[RUTA], b[256];
-    i64 fd = S4(SYS_openat, -100, traduce(ruta, t), 0x80000, 0);
+    i64 fd = abre(ruta, t);
     if (fd < 0) return 0;
     i64 n = S4(SYS_pread64, fd, b, sizeof b - 1, 0); S1(SYS_close, fd);
     if (n < 3 || b[0] != '#' || b[1] != '!') return 0;
@@ -444,7 +545,7 @@ __attribute__((used)) void principal(u64 *sp) {
         extra[nextra++] = interp; if (arg[0]) extra[nextra++] = arg; extra[nextra++] = argv[3];
         copia(prog, interp); resto++; nresto--;
     }
-    canonica(prog, exe);
+    { struct trabajo *w = pide(); if (w && canoniza(prog, 1, w)) copia(exe, w->ruta); else copia(exe, prog); suelta(w); }
     { const char *b = prog; for (const char *q = prog; *q; q++) if (*q == '/') b = q + 1; S2(SYS_prctl, 15 /* PR_SET_NAME */, b); }
 
     struct cargado pg, ld;

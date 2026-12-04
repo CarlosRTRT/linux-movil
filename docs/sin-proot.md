@@ -288,14 +288,37 @@ plano y todo va unas 5 veces más lento; hay que medir con la app en primer plan
 | un proceso de Firefox caído (señal 11) | los *sandbox* seccomp de sus procesos auxiliares quieren su propio manejador de SIGSYS | `MOZ_DISABLE_RDD_SANDBOX`, `…_UTILITY_…`, `…_SOCKET_PROCESS_…` y `…_GMP_SANDBOX` |
 | aviso de Android «no compatible con 16 KB» (solo en builds de depuración) | el binario estaba enlazado con páginas de 4 KB | `-z max-page-size=16384 -z separate-loadable-segments`. El aviso sigue saliendo: pendiente de revisar con la build de release |
 
+**Enlaces simbólicos absolutos, sin convertirlos.** El kernel resuelve un enlace absoluto
+(`/usr/bin/cc -> /etc/alternatives/cc`) contra la raíz de Android. El traductor no resuelve siempre, como PRoot
+(por eso un `stat` le cuesta 88 µs), sino solo cuando hace falta:
+- Si la llamada falla con ENOENT, ENOTDIR o ELOOP, resuelve la ruta componente a componente con los textos de los
+  enlaces y la reintenta.
+- Respeta las llamadas que no siguen el último enlace: `AT_SYMLINK_NOFOLLOW`, `O_NOFOLLOW`, `unlink`, `rename`,
+  `readlink` y `lgetxattr`.
+- Atiende las rutas absolutas y las relativas al directorio actual. Las relativas a otro descriptor quedan pendientes.
+- La memoria para resolver se pide con `mmap`, porque el manejador puede correr en pilas de 16 KB.
+
+**Enlaces duros.** Si `linkat` falla con EPERM o EACCES, que es como Android responde a las apps, se copia el
+archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
+
+**Kali tal cual.** Con eso, Kali funciona a través del traductor **sin preparación previa**:
+- Su propia glibc (2.43, frente a la 2.39 de Ubuntu), sin parchear.
+- Sus 89 enlaces absolutos de `/etc/alternatives` sin convertir: `editor` abre `nano`.
+- Python 3.14 y `apt-cache`.
+- La matriz completa (la única «falla» es que Kali no trae `/usr/bin/cc`).
+
+| matriz de comandos con el traductor | 200 procesos | `ls -R` |
+|---|---|---|
+| Ubuntu 24.04 | 302 ms | 33 ms |
+| Kali Rolling (sin convertir enlaces) | 353 ms | 32 ms |
+
 **Pendiente:**
 
-1. Integrarlo en la app en lugar de fakechroot y `fdat.so`, con `sudo` como hoy.
-2. Resolver los enlaces simbólicos en todas las rutas, no solo en `/proc/self/exe`. Así no haría falta convertir
-   los enlaces absolutos, y Kali funcionaría tal cual.
-3. Probar Go, Kali y GNOME.
-4. Los enlaces duros: hoy fakechroot+`fdat.so` los copia; el traductor todavía no.
-5. Revisar el aviso de 16 KB.
+1. Integrarlo en la app en lugar de fakechroot y `fdat.so`, con `sudo` como hoy, y ofrecer el modo rápido también
+   en Kali.
+2. Enlaces relativos a otro descriptor de directorio (`openat(fd, "x/y")` con un enlace absoluto por medio).
+3. Probar Go y GNOME.
+4. Revisar el aviso de 16 KB.
 
 ## Límites conocidos
 
