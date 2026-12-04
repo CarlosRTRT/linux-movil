@@ -54,11 +54,10 @@ if [ "$PANTALLA" = x11 ]; then
   # a veces esa confirmación no llega y GNOME se congela. En "immediate" no espera. termux-x11 ya
   # compone la pantalla, así que no hay tearing visible.
   export MESA_VK_WSI_PRESENT_MODE=immediate
-  # Adreno 740: con la compresión UBWC el servidor X lee cuadros que parpadean (problema conocido,
-  # lfdevs/mesa-for-android-container#99). Sin ella va estable y al mismo ritmo (S23: 270 FPS).
-  case "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in
-    Adreno740*) export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc ;;
-  esac
+  # Sin compresión UBWC en cualquier Adreno: el servidor X lee los cuadros como memoria lineal y, comprimidos,
+  # parpadean (lfdevs/mesa-for-android-container#99; visto en la 740 y en la 644 con GNOME). Sin ella va
+  # estable y al mismo ritmo (S23: 270 FPS).
+  export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc
   echo ">> servidor X listo"
 else
   export DISPLAY=:1
@@ -113,7 +112,7 @@ chown -R $U: $H/.config
 # x11: driver GL nativo de la Adreno (kgsl), algo más directo que Zink, que es lo que usa GNOME.
 # vnc: virgl (la app arranca su servidor); cada cuadro se copia de vuelta, solo compensa en 3D.
 if [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ]; then
-  printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl\ncase "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in Adreno740*) export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc ;; esac\nexec "$@"\n' > /usr/local/bin/gpu
+  printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc\nexec "$@"\n' > /usr/local/bin/gpu
 elif [ "$PANTALLA" = x11 ]; then
   printf '#!/bin/sh\necho "gpu: este teléfono no tiene una GPU Adreno compatible; se usa la CPU" >&2\nexec "$@"\n' > /usr/local/bin/gpu
 else
