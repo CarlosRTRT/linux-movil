@@ -131,15 +131,8 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
         }
-        // Modo rápido (XFCE sin PRoot): la primera vez se prepara Ubuntu con PRoot. Si falla, esta vez va con PRoot.
+        // Modo rápido (XFCE sin PRoot, con el traductor): no necesita preparar nada
         var rapido = Rapido.activado && Rapido.aplica(flavor)
-        if (rapido && !Rapido.preparado(root)) {
-            set(Phase.Installing, "Preparando el modo rápido…")
-            copyAsset("rapido-setup.sh", root)
-            copyAsset("ubuntu-movil-enlaces", root)
-            val c = proot.shell(root, "bash /root/rapido-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
-            if (c != 0) { AppLog.add(">> No se pudo preparar el modo rápido (código $c): esta vez va con PRoot"); rapido = false }
-        }
         set(Phase.Starting, "Arrancando ${flavor.title}…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)

@@ -1,6 +1,6 @@
 # Ubuntu sin PRoot en Android (experimento)
 
-> Estado: **experimental**, integrado en la app como «Modo rápido» (solo Ubuntu XFCE). Medido en un Samsung S23
+> Estado: **experimental**, integrado en la app como «Modo rápido» (Ubuntu XFCE y Kali). Medido en un Samsung S23
 > Ultra (Snapdragon 8 Gen 2, Android 17, kernel 5.15), con Ubuntu 24.04 arm64.
 
 Ubuntu Móvil ejecuta Ubuntu con [PRoot](https://proot-me.github.io/). PRoot simula el `chroot` vigilando cada
@@ -152,30 +152,32 @@ sigue igual. Excluye los que apuntan a `/proc`, `/dev` y `/sys`, y guarda los de
 
 ## Integración en la app: «Modo rápido (experimental)»
 
-Un interruptor en la pantalla principal, solo para Ubuntu XFCE. Al arrancar el escritorio con el modo activado:
+Un interruptor en la pantalla principal, para Ubuntu XFCE y Kali. La primera versión integrada (0.1.4) usaba
+fakechroot, `fdat.so` y una glibc parcheada; ahora el modo rápido usa **el traductor** (ver más abajo). Así no hace
+falta preparar nada, ni instalar fakechroot, ni convertir enlaces, ni llevar glibc en el APK. Al arrancar el
+escritorio con el modo activado:
 
-1. **La primera vez** (marca `/root/.rapido-1-done`), con PRoot, `rapido-setup.sh` instala `fakechroot`,
-   instala `/usr/local/sbin/ubuntu-movil-enlaces`, añade el *hook* de `dpkg` y convierte los enlaces de todo el
-   sistema (unos 12 s en un sistema ya instalado). Si falla, esa vez el escritorio arranca con PRoot.
-2. **`start.sh`** (con PRoot) hace la configuración de siempre y, con su octavo argumento a `1`, en vez de lanzar
-   XFCE: genera como carpeta los idiomas que falten (`localedef`), guarda las variables de la sesión en
-   `/tmp/sesion-rapida.env` y termina.
-3. **`Rapido.preparar`** (Kotlin) copia la `libc` parcheada y `fdat.so` de los *assets* a `files/fastlib` (cuando
-   cambia la app), añade el uid de la app a `/etc/passwd` y escribe el `sudo` del modo rápido.
-4. **`Rapido.proceso`** lanza `sesion-rapida.sh` sin PRoot: el cargador del APK, `fakechroot` + `fdat.so` y todas las
-   variables (`LOCPATH`, `GCONV_PATH`, `TZDIR`, `FDAT_SHM`, las carpetas de `RUNPATH`). Todo lo que arranque el
-   escritorio hereda ese entorno, así que la terminal, Firefox y lo que se compile van sin PRoot.
+1. **`start.sh`** (con PRoot) hace la configuración de siempre y, con su octavo argumento a `1`, en vez de lanzar
+   XFCE guarda las variables de la sesión en `/tmp/sesion-rapida.env` y termina.
+2. **`Rapido.preparar`** (Kotlin) añade el uid de la app a `/etc/passwd` y escribe `files/sudo-proot`, la orden de
+   PRoot para el servidor de `sudo`.
+3. **`Rapido.proceso`** lanza `sesion-rapida.sh` con `libtraductor.so`. Todo lo que arranque el escritorio corre a
+   través del traductor: la terminal, Firefox y lo que se compile.
 
-**`sudo` en el modo rápido.** Sin PRoot no hay root (ni `apt`). En `/usr/local/lib/ubuntu-movil/rapido/`, que solo
-está en el `PATH` del modo rápido, hay un `sudo` que ejecuta la orden con PRoot `-0` y los mismos montajes que la
-app. Así funcionan `sudo apt install …` (probado) y `sudo id` (devuelve root). Para lanzar PRoot desde dentro hubo que
-resolver dos cosas: fakechroot ejecutaba los programas de Android a través del cargador de glibc, así que `fdat.so`
-manda directo al kernel los `exec` de `/system/`, `/apex/`, `/vendor/` y `/data/app/`. Además, la carpeta de la app
-acaba en `==`, y `env` toma cualquier argumento con `=` por una variable: el `sudo` pasa por el `sh` de Android.
+**`sudo` en el modo rápido.** Sin PRoot no hay root (ni `apt`). Tampoco se puede lanzar PRoot desde la sesión: es un
+programa de Android, heredaría el filtro del traductor sin su manejador y moriría en la primera llamada atrapada. Así
+que el traductor, antes de instalar su filtro, arranca un **servidor sin filtro** en `files/sudo.sock`.
 
-**Comprobado en el teléfono:** primera preparación, arranque, procesos de la sesión sin rastreador
-(`TracerPid: 0`, lanzados por `libglibc-ld.so`), registro de la sesión sin errores, `sudo apt-get install` con el
-*hook*, y el modo normal sin cambios con el interruptor apagado.
+`/usr/local/lib/ubuntu-movil/rapido/sudo`, que solo está en el `PATH` del modo rápido, es el traductor en modo
+cliente. Envía al servidor sus descriptores 0, 1 y 2 (`SCM_RIGHTS`), el directorio y la orden. El servidor la
+ejecuta con PRoot `-0` y los mismos montajes que la app, y devuelve el código de salida. Como la orden recibe la
+misma terminal, `apt` muestra su progreso y hace sus preguntas.
+
+**Comprobado en el teléfono:**
+- El escritorio de Ubuntu y el de Kali arrancan en modo rápido, todos sus procesos con el traductor y ninguno con
+  PRoot.
+- `sudo id` devuelve root, respeta el directorio actual, y `sudo apt-get install` funciona.
+- El modo normal no cambia.
 
 ## Cómo reproducirlo
 
@@ -314,8 +316,7 @@ archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
 
 **Pendiente:**
 
-1. Integrarlo en la app en lugar de fakechroot y `fdat.so`, con `sudo` como hoy, y ofrecer el modo rápido también
-   en Kali.
+1. ~~Integrarlo en la app~~ Hecho: el modo rápido de la app usa el traductor, en Ubuntu y en Kali, con `sudo`.
 2. Enlaces relativos a otro descriptor de directorio (`openat(fd, "x/y")` con un enlace absoluto por medio).
 3. Probar Go y GNOME.
 4. Revisar el aviso de 16 KB.

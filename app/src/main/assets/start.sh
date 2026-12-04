@@ -33,6 +33,8 @@ export XDG_RUNTIME_DIR=/tmp/runtime-$U
 # Firefox en proot: sellar su memoria compartida falla y aborta (MOZ_RELEASE_ASSERT de mHandle); sin
 # sellos, su sandbox de contenido tampoco funciona y las pestañas se caen. Igual que proot-distro.
 export MOZ_SHM_NO_SEALS=1 MOZ_DISABLE_CONTENT_SANDBOX=1
+# Modo rápido: los sandbox seccomp de sus procesos auxiliares quieren su propio manejador de SIGSYS, que es del traductor
+export MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_UTILITY_SANDBOX=1 MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1
 mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chown $U: $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
 # Grupos de Android sin nombre en Ubuntu: darles uno para que la terminal no avise
 for g in $(id -G); do grep -q "^[^:]*:[^:]*:$g:" /etc/group || echo "android_$g:x:$g:" >> /etc/group; done
@@ -201,10 +203,6 @@ else
   sed -i 's/"use_compositing" type="bool" value="true"/"use_compositing" type="bool" value="false"/' \
     $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
   if [ "$RAPIDO" = 1 ]; then
-    # Sin PRoot glibc lee los idiomas con LOCPATH, que no usa locale-archive: cada uno debe existir como carpeta
-    for l in ${LANG%%.*} ${LC_TIME%%.*}; do
-      [ -n "$l" ] && [ "$l" != C ] && [ ! -d /usr/lib/locale/$l.utf8 ] && localedef -i $l -f UTF-8 /usr/lib/locale/$l.utf8
-    done
     export -p | grep -E '^declare -x (DISPLAY|XDG_RUNTIME_DIR|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG)=' > /tmp/sesion-rapida.env
     [ -n "$ZONA" ] && echo "export TZ=$ZONA" >> /tmp/sesion-rapida.env
     echo ">> preparado para el modo rápido"
