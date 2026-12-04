@@ -5,7 +5,7 @@ import android.system.Os
 import java.io.File
 
 /**
- * Modo rápido (experimental): el escritorio XFCE (Ubuntu o Kali) sin PRoot. Explicado en docs/sin-proot.md.
+ * Modo rápido (experimental): el escritorio (Ubuntu XFCE, Ubuntu GNOME o Kali) sin PRoot. Explicado en docs/sin-proot.md.
  *
  * PRoot vigila cada llamada al sistema con ptrace. El modo rápido usa nuestro traductor (libtraductor.so,
  * build-support/traductor): un filtro seccomp atrapa solo las llamadas con rutas y las traduce dentro del propio
@@ -19,8 +19,8 @@ object Rapido {
     /** Preferencia del usuario. */
     @Volatile var activado = false
 
-    /** XFCE: Ubuntu XFCE y Kali. GNOME, sin probar. */
-    fun aplica(f: Flavor) = f == Flavor.Xfce || f == Flavor.Kali
+    /** Ubuntu XFCE, Ubuntu GNOME y Kali. */
+    fun aplica(f: Flavor) = f == Flavor.Xfce || f == Flavor.Gnome || f == Flavor.Kali
 
     /** Antes de cada sesión: el usuario de la app en /etc/passwd y la orden de PRoot para el servidor de sudo. */
     fun preparar(ctx: Context, root: File, proot: Proot) {

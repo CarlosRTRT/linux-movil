@@ -121,6 +121,15 @@ else
 fi
 chmod +x /usr/local/bin/gpu
 
+# Modo rápido: guardar las variables de la sesión para sesion-rapida.sh (la lanza la app sin PRoot) y terminar
+modo_rapido() {
+  export -p | grep -E '^declare -x (DISPLAY|XDG_[A-Z_]+|GNOME_SHELL_SESSION_MODE|LD_PRELOAD|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG)=' > /tmp/sesion-rapida.env
+  [ -n "$ZONA" ] && echo "export TZ=$ZONA" >> /tmp/sesion-rapida.env
+  echo "export SESION=$SESSION" >> /tmp/sesion-rapida.env
+  echo ">> preparado para el modo rápido"
+  exit 0
+}
+
 if [ "$SESSION" = gnome ]; then
   # Animaciones solo con la GPU (por CPU/VNC van a tirones). Sin la extensión de iconos de escritorio
   # (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
@@ -144,7 +153,8 @@ if [ "$SESSION" = gnome ]; then
   # Bus del sistema: sin <user>, dbus no intenta soltar privilegios (Android no lo permite)
   sed '/<user>/d' /usr/share/dbus-1/system.conf > /etc/dbus-1/proot-system.conf
   mkdir -p /run/dbus; rm -f /run/dbus/pid /run/dbus/system_bus_socket
-  dbus-daemon --config-file=/etc/dbus-1/proot-system.conf --fork
+  # (en modo rápido lo arranca sesion-rapida.sh: lanzado aquí, moriría con PRoot al terminar este script)
+  [ "$RAPIDO" = 1 ] || dbus-daemon --config-file=/etc/dbus-1/proot-system.conf --fork
   # Servicios que en proot no arrancan: GNOME esperaba 25 s a que caducara cada intento.
   # Sin su archivo de activación, dbus responde "no existe" al instante.
   for s in system-services/org.freedesktop.UPower system-services/org.freedesktop.PackageKit \
@@ -164,6 +174,7 @@ if [ "$SESSION" = gnome ]; then
   fi
   # Variables de prueba sin recompilar la app
   if [ -f /root/.session-env ]; then . /root/.session-env; echo ">> variables de prueba: $(tr '\n' ' ' < /root/.session-env)"; fi
+  [ "$RAPIDO" = 1 ] && modo_rapido
   cd $H; runuser -u $U -- dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
 else
   # Sin compositor: por VNC no aporta nada y cuesta CPU; con termux-x11 deja la pantalla negra
@@ -202,12 +213,7 @@ else
   # (también la configuración del sistema: Kali trae el compositor activado en /etc/xdg)
   sed -i 's/"use_compositing" type="bool" value="true"/"use_compositing" type="bool" value="false"/' \
     $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
-  if [ "$RAPIDO" = 1 ]; then
-    export -p | grep -E '^declare -x (DISPLAY|XDG_RUNTIME_DIR|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG)=' > /tmp/sesion-rapida.env
-    [ -n "$ZONA" ] && echo "export TZ=$ZONA" >> /tmp/sesion-rapida.env
-    echo ">> preparado para el modo rápido"
-    exit 0
-  fi
+  [ "$RAPIDO" = 1 ] && modo_rapido
   cd $H; runuser -u $U -- dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
 fi
 

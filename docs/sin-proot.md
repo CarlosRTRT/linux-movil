@@ -1,6 +1,6 @@
 # Ubuntu sin PRoot en Android (experimento)
 
-> Estado: **experimental**, integrado en la app como «Modo rápido» (Ubuntu XFCE y Kali). Medido en un Samsung S23
+> Estado: **experimental**, integrado en la app como «Modo rápido» (Ubuntu XFCE, Ubuntu GNOME y Kali). Medido en un Samsung S23
 > Ultra (Snapdragon 8 Gen 2, Android 17, kernel 5.15), con Ubuntu 24.04 arm64.
 
 Ubuntu Móvil ejecuta Ubuntu con [PRoot](https://proot-me.github.io/). PRoot simula el `chroot` vigilando cada
@@ -152,7 +152,7 @@ sigue igual. Excluye los que apuntan a `/proc`, `/dev` y `/sys`, y guarda los de
 
 ## Integración en la app: «Modo rápido (experimental)»
 
-Un interruptor en la pantalla principal, para Ubuntu XFCE y Kali. La primera versión integrada (0.1.4) usaba
+Un interruptor en la pantalla principal, para los tres escritorios (Ubuntu XFCE, Ubuntu GNOME y Kali). La primera versión integrada (0.1.4) usaba
 fakechroot, `fdat.so` y una glibc parcheada; ahora el modo rápido usa **el traductor** (ver más abajo). Así no hace
 falta preparar nada, ni instalar fakechroot, ni convertir enlaces, ni llevar glibc en el APK. Al arrancar el
 escritorio con el modo activado:
@@ -178,6 +178,16 @@ misma terminal, `apt` muestra su progreso y hace sus preguntas.
   PRoot.
 - `sudo id` devuelve root, respeta el directorio actual, y `sudo apt-get install` funciona.
 - El modo normal no cambia.
+
+**GNOME.** Necesita el bus D-Bus del sistema. Con PRoot, `start.sh` lo arranca dentro de PRoot; en modo rápido
+moriría con PRoot al terminar el script. Así que en modo rápido:
+- `start.sh` solo prepara su configuración y guarda también las variables de GNOME (`XDG_CURRENT_DESKTOP`,
+  `LD_PRELOAD` de `gpu-select.so`…).
+- `sesion-rapida.sh` arranca el bus y `gnome-session` a través del traductor, y sigue esperando a «GNOME Shell
+  started» antes de decir READY.
+
+GNOME Shell arranca unos 3 s después de lanzar la sesión, compone con la GPU y abre sus apps (`gnome-terminal` en
+1,3 s).
 
 ## Cómo reproducirlo
 
@@ -320,7 +330,7 @@ archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
 2. ~~Enlaces relativos a otro descriptor de directorio~~ Hecho: se lee su carpeta en `/proc/self/fd/N` y se
    resuelve desde ahí (`openat(fd, "x/y")` con un enlace absoluto por medio).
 3. ~~Probar Go~~ Hecho: `fzf` (escrito en Go) se instala con `sudo apt` y funciona: Go hace sus llamadas
-   directamente al kernel e instala sus propios manejadores de señales. Falta probar GNOME.
+   directamente al kernel e instala sus propios manejadores de señales. GNOME: hecho (ver abajo).
 4. Revisar el aviso de 16 KB.
 
 ## Límites conocidos
