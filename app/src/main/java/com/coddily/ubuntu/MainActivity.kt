@@ -394,7 +394,7 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.weight(1f)) {
                     Text("Modo rápido (experimental)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text("El escritorio corre sin PRoot: programas, terminal y compilar van de 2 a 5 veces más rápido. " +
-                        "La primera vez instala lo necesario (requiere internet). Si algo falla, desactívalo.",
+                        "Si algo falla, desactívalo.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp))

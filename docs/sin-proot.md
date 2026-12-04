@@ -1,6 +1,6 @@
 # Ubuntu sin PRoot en Android (experimento)
 
-> Estado: **experimental**, integrado en la app como «Modo rápido» (solo Ubuntu XFCE). Medido en un Samsung S23
+> Estado: **experimental**, integrado en la app como «Modo rápido» (Ubuntu XFCE y Kali). Medido en un Samsung S23
 > Ultra (Snapdragon 8 Gen 2, Android 17, kernel 5.15), con Ubuntu 24.04 arm64.
 
 Ubuntu Móvil ejecuta Ubuntu con [PRoot](https://proot-me.github.io/). PRoot simula el `chroot` vigilando cada
@@ -152,30 +152,32 @@ sigue igual. Excluye los que apuntan a `/proc`, `/dev` y `/sys`, y guarda los de
 
 ## Integración en la app: «Modo rápido (experimental)»
 
-Un interruptor en la pantalla principal, solo para Ubuntu XFCE. Al arrancar el escritorio con el modo activado:
+Un interruptor en la pantalla principal, para Ubuntu XFCE y Kali. La primera versión integrada (0.1.4) usaba
+fakechroot, `fdat.so` y una glibc parcheada; ahora el modo rápido usa **el traductor** (ver más abajo). Así no hace
+falta preparar nada, ni instalar fakechroot, ni convertir enlaces, ni llevar glibc en el APK. Al arrancar el
+escritorio con el modo activado:
 
-1. **La primera vez** (marca `/root/.rapido-1-done`), con PRoot, `rapido-setup.sh` instala `fakechroot`,
-   instala `/usr/local/sbin/ubuntu-movil-enlaces`, añade el *hook* de `dpkg` y convierte los enlaces de todo el
-   sistema (unos 12 s en un sistema ya instalado). Si falla, esa vez el escritorio arranca con PRoot.
-2. **`start.sh`** (con PRoot) hace la configuración de siempre y, con su octavo argumento a `1`, en vez de lanzar
-   XFCE: genera como carpeta los idiomas que falten (`localedef`), guarda las variables de la sesión en
-   `/tmp/sesion-rapida.env` y termina.
-3. **`Rapido.preparar`** (Kotlin) copia la `libc` parcheada y `fdat.so` de los *assets* a `files/fastlib` (cuando
-   cambia la app), añade el uid de la app a `/etc/passwd` y escribe el `sudo` del modo rápido.
-4. **`Rapido.proceso`** lanza `sesion-rapida.sh` sin PRoot: el cargador del APK, `fakechroot` + `fdat.so` y todas las
-   variables (`LOCPATH`, `GCONV_PATH`, `TZDIR`, `FDAT_SHM`, las carpetas de `RUNPATH`). Todo lo que arranque el
-   escritorio hereda ese entorno, así que la terminal, Firefox y lo que se compile van sin PRoot.
+1. **`start.sh`** (con PRoot) hace la configuración de siempre y, con su octavo argumento a `1`, en vez de lanzar
+   XFCE guarda las variables de la sesión en `/tmp/sesion-rapida.env` y termina.
+2. **`Rapido.preparar`** (Kotlin) añade el uid de la app a `/etc/passwd` y escribe `files/sudo-proot`, la orden de
+   PRoot para el servidor de `sudo`.
+3. **`Rapido.proceso`** lanza `sesion-rapida.sh` con `libtraductor.so`. Todo lo que arranque el escritorio corre a
+   través del traductor: la terminal, Firefox y lo que se compile.
 
-**`sudo` en el modo rápido.** Sin PRoot no hay root (ni `apt`). En `/usr/local/lib/ubuntu-movil/rapido/`, que solo
-está en el `PATH` del modo rápido, hay un `sudo` que ejecuta la orden con PRoot `-0` y los mismos montajes que la
-app. Así funcionan `sudo apt install …` (probado) y `sudo id` (devuelve root). Para lanzar PRoot desde dentro hubo que
-resolver dos cosas: fakechroot ejecutaba los programas de Android a través del cargador de glibc, así que `fdat.so`
-manda directo al kernel los `exec` de `/system/`, `/apex/`, `/vendor/` y `/data/app/`. Además, la carpeta de la app
-acaba en `==`, y `env` toma cualquier argumento con `=` por una variable: el `sudo` pasa por el `sh` de Android.
+**`sudo` en el modo rápido.** Sin PRoot no hay root (ni `apt`). Tampoco se puede lanzar PRoot desde la sesión: es un
+programa de Android, heredaría el filtro del traductor sin su manejador y moriría en la primera llamada atrapada. Así
+que el traductor, antes de instalar su filtro, arranca un **servidor sin filtro** en `files/sudo.sock`.
 
-**Comprobado en el teléfono:** primera preparación, arranque, procesos de la sesión sin rastreador
-(`TracerPid: 0`, lanzados por `libglibc-ld.so`), registro de la sesión sin errores, `sudo apt-get install` con el
-*hook*, y el modo normal sin cambios con el interruptor apagado.
+`/usr/local/lib/ubuntu-movil/rapido/sudo`, que solo está en el `PATH` del modo rápido, es el traductor en modo
+cliente. Envía al servidor sus descriptores 0, 1 y 2 (`SCM_RIGHTS`), el directorio y la orden. El servidor la
+ejecuta con PRoot `-0` y los mismos montajes que la app, y devuelve el código de salida. Como la orden recibe la
+misma terminal, `apt` muestra su progreso y hace sus preguntas.
+
+**Comprobado en el teléfono:**
+- El escritorio de Ubuntu y el de Kali arrancan en modo rápido, todos sus procesos con el traductor y ninguno con
+  PRoot.
+- `sudo id` devuelve root, respeta el directorio actual, y `sudo apt-get install` funciona.
+- El modo normal no cambia.
 
 ## Cómo reproducirlo
 
@@ -192,6 +194,134 @@ Requiere la app en modo debug (gancho `--es host`) con `libglibc-ld.so` (el `ld.
 `fc.sh` contiene todas las variables: `FAKECHROOT_BASE`, `FAKECHROOT_ELFLOADER`, `FAKECHROOT_LDLIBPATH`,
 `FAKECHROOT_EXCLUDE_PATH=/dev:/proc:/sys:/data:/system:/apex` y
 `LD_PRELOAD=fdat.so:libfakechroot.so`. Hay que excluir `/data` de la traducción: si no, se rompe `cp -r`.
+
+## Experimento: atrapar llamadas al sistema sin `ptrace`
+
+`fakechroot` traduce rutas dentro de las funciones de `libc`. Por eso no ve los programas en Go, los binarios
+estáticos, las llamadas internas de glibc (idiomas, `RUNPATH`, `locale-archive`) ni las que se hacen con
+`syscall()`. La idea es atrapar las llamadas **en el kernel**, pero dentro del propio proceso y sin `ptrace`.
+
+**Syscall User Dispatch no está disponible.** `prctl(PR_SET_SYSCALL_USER_DISPATCH)` devuelve `EINVAL` en el kernel
+5.15 del S23. No lo bloquea Android (eso habría dado SIGSYS): en arm64 la función llegó en versiones más nuevas del
+kernel. Prueba: `build-support/bench/sud.c`.
+
+**seccomp con `SECCOMP_RET_TRAP` sí funciona** (`build-support/bench/trap.c`, compilado con `gcc` dentro de Ubuntu y
+ejecutado en modo rápido, con el filtro seccomp de la app):
+
+1. **El filtro de Android usa `RET_TRAP`, no `RET_KILL`.** Con un manejador de SIGSYS instalado, `setgid` y
+   `set_robust_list` no matan el proceso: el manejador recibe la señal (`si_code = SYS_SECCOMP`) y devuelve lo
+   que quiera. Las llamadas bloqueadas se podrían emular sin parchear glibc. Eso sí, el manejador tiene que estar
+   instalado antes de que arranque el cargador de glibc, que llama a `set_robust_list` antes que nada.
+2. **Una app puede añadir su propio filtro** (`PR_SET_NO_NEW_PRIVS` y `seccomp(SECCOMP_SET_MODE_FILTER)`). El
+   filtro puede mirar la dirección de la instrucción: atrapa una llamada salvo si sale de una «puerta» (un `svc`
+   propio), y así el manejador la repite sin volver a atraparse. En arm64,
+   `seccomp_data.instruction_pointer` es la dirección **siguiente** al `svc`. Con la del propio `svc`, la llamada
+   repetida se atrapa sin fin y la pila se desborda.
+
+| coste por llamada (bucle de 100 000) | |
+|---|---|
+| `getppid` directa | 234 ns |
+| `getppid` atrapada con seccomp y repetida por la puerta | 1 009 ns |
+| `stat` con PRoot | 113 000-132 000 ns |
+| `stat` en el modo rápido actual (fakechroot) | 2 100-2 200 ns |
+
+Atrapar cuesta unos 0,8 µs por llamada, el mismo orden que el modo rápido actual y unas 50 veces menos que PRoot.
+
+**Diseño que sale de aquí (pendiente):** un lanzador propio en `nativeLibraryDir` haría cuatro cosas:
+
+1. Instala el manejador de SIGSYS y el filtro: atrapar las llamadas con rutas, `execve` y las que bloquea Android.
+2. Mapea él mismo el cargador del sistema y salta a él, sin `execve`, porque `execve` borra los manejadores y el
+   filtro sigue activo.
+3. El manejador traduce las rutas y repite la llamada por la puerta.
+4. Un `execve` atrapado vuelve a pasar por el lanzador.
+
+Con esto el traductor serviría para cualquier distribución con su propia glibc (incluida Kali) y para binarios
+estáticos o en Go. También podría sustituir a fakechroot, a `fdat.so` y al parche de glibc. Es lo que hace la
+plataforma *systrap* de gVisor. Lo difícil es la traducción completa de rutas (resolver enlaces simbólicos
+componente a componente, como hace PRoot) y las señales: un programa que instale su propio manejador de SIGSYS
+(Go lo hace) habría que interceptarlo en `rt_sigaction`.
+
+## El traductor (fase 1)
+
+`build-support/traductor/traductor.c` implementa ese diseño. Va como `libtraductor.so`, un binario estático de
+~26 KB sin libc, enlazado en `0x66_0000_0000`. Se usa así:
+
+```sh
+libtraductor.so <1|0> <rootfs> <programa> <argv0> [args...]
+```
+
+El primer argumento es `1` la primera vez, para instalar el filtro, y `0` después, porque el filtro se hereda tras
+un `execve`. Para probarlo hay un lanzador, `build-support/traductor/tr.sh`, que se ejecuta desde la app con el gancho
+`--es host`.
+
+**Ya funciona, sin PRoot, sin fakechroot y con la glibc de Ubuntu sin parchear:**
+
+- `bash` y las 16 pruebas de la matriz: `find`, `tar`, `cp -r`, `rm -rf`, `ls -la`, `dpkg`, `apt-cache`, Python y
+  Perl.
+- `gcc`, incluido `gcc -static`.
+- **Binarios estáticos**, también sus llamadas directas con `syscall()`. fakechroot ni siquiera puede lanzarlos.
+- Apps gráficas sobre el servidor X de la app: `xfce4-terminal`, y `glxinfo` con la GPU (`FD740`, OpenGL 4.6).
+- **Firefox**: ventana en ~1,4 s, con sus procesos de contenido.
+
+**Rendimiento** (S23 Ultra, app en primer plano):
+
+| | PRoot | traductor | fakechroot |
+|---|---|---|---|
+| `stat` | 88 µs | 2,7-3,2 µs | 2,4-2,5 µs |
+| `fork` + `exec` de `/bin/true` | 2,11 ms | 1,07-1,13 ms | 1,12-1,13 ms |
+| 200 procesos (`bash`) | 1 282 ms | 242 ms | 262 ms |
+| `ls -R` de 5 700 entradas | 623 ms | 28 ms | 25 ms |
+
+El traductor rinde como fakechroot y no tiene sus huecos: todo se atrapa en el kernel, y eso incluye las llamadas
+internas de glibc, `RUNPATH`, `locale-archive` y `shm_open`. Si el teléfono está bloqueado, la app corre en segundo
+plano y todo va unas 5 veces más lento; hay que medir con la app en primer plano.
+
+**Lo que hubo que resolver:**
+
+| problema | causa | arreglo |
+|---|---|---|
+| la llamada repetida por la «puerta» se atrapaba sin fin | en arm64, `seccomp_data.instruction_pointer` es la instrucción siguiente al `svc` | comparar con la dirección siguiente |
+| `getcwd` devolvía la ruta de Android | `/data/user/0/<app>` y `/data/data/<app>` son la misma carpeta y el kernel usa la segunda | al arrancar, preguntar al kernel cómo nombra la raíz y quitar los dos prefijos |
+| `execvp` moría con 127 | un `execve` a una ruta inexistente relanzaba el traductor en vez de devolver ENOENT | comprobar con `faccessat` antes de relanzar |
+| Firefox no encontraba sus archivos | `/proc/self/exe` daba `/usr/bin/firefox`, que es un enlace | resolver la ruta componente a componente, siguiendo los enlaces con su texto de Ubuntu |
+| Firefox: SIGSEGV | su pila alternativa de señales es de 16 KB y el manejador usaba unos 12 KB | `traduce` sin búferes intermedios; cada caso en su propia función, con solo los búferes que necesita |
+| Firefox: SIGSYS mortal | el filtro dejaba pasar los 4 GB de `0x66_xxxx_xxxx` | dejar pasar solo el primer MB, donde está el traductor |
+| hijos de `posix_spawn` muertos por SIGSYS | `clone3` con `CLONE_CLEAR_SIGHAND` quita el manejador en el hijo | `clone3` devuelve ENOSYS; glibc usa `clone` y reinicia los manejadores con `sigaction`, que se intercepta |
+| un proceso de Firefox caído (señal 11) | los *sandbox* seccomp de sus procesos auxiliares quieren su propio manejador de SIGSYS | `MOZ_DISABLE_RDD_SANDBOX`, `…_UTILITY_…`, `…_SOCKET_PROCESS_…` y `…_GMP_SANDBOX` |
+| aviso de Android «no compatible con 16 KB» (solo en builds de depuración) | el binario estaba enlazado con páginas de 4 KB | `-z max-page-size=16384 -z separate-loadable-segments`. El aviso sigue saliendo: pendiente de revisar con la build de release |
+
+**Enlaces simbólicos absolutos, sin convertirlos.** El kernel resuelve un enlace absoluto
+(`/usr/bin/cc -> /etc/alternatives/cc`) contra la raíz de Android. El traductor no resuelve siempre, como PRoot
+(por eso un `stat` le cuesta 88 µs), sino solo cuando hace falta:
+- Si la llamada falla con ENOENT, ENOTDIR o ELOOP, resuelve la ruta componente a componente con los textos de los
+  enlaces y la reintenta.
+- Respeta las llamadas que no siguen el último enlace: `AT_SYMLINK_NOFOLLOW`, `O_NOFOLLOW`, `unlink`, `rename`,
+  `readlink` y `lgetxattr`.
+- Atiende las rutas absolutas y las relativas al directorio actual. Las relativas a otro descriptor quedan pendientes.
+- La memoria para resolver se pide con `mmap`, porque el manejador puede correr en pilas de 16 KB.
+
+**Enlaces duros.** Si `linkat` falla con EPERM o EACCES, que es como Android responde a las apps, se copia el
+archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
+
+**Kali tal cual.** Con eso, Kali funciona a través del traductor **sin preparación previa**:
+- Su propia glibc (2.43, frente a la 2.39 de Ubuntu), sin parchear.
+- Sus 89 enlaces absolutos de `/etc/alternatives` sin convertir: `editor` abre `nano`.
+- Python 3.14 y `apt-cache`.
+- La matriz completa (la única «falla» es que Kali no trae `/usr/bin/cc`).
+
+| matriz de comandos con el traductor | 200 procesos | `ls -R` |
+|---|---|---|
+| Ubuntu 24.04 | 302 ms | 33 ms |
+| Kali Rolling (sin convertir enlaces) | 353 ms | 32 ms |
+
+**Pendiente:**
+
+1. ~~Integrarlo en la app~~ Hecho: el modo rápido de la app usa el traductor, en Ubuntu y en Kali, con `sudo`.
+2. ~~Enlaces relativos a otro descriptor de directorio~~ Hecho: se lee su carpeta en `/proc/self/fd/N` y se
+   resuelve desde ahí (`openat(fd, "x/y")` con un enlace absoluto por medio).
+3. ~~Probar Go~~ Hecho: `fzf` (escrito en Go) se instala con `sudo apt` y funciona: Go hace sus llamadas
+   directamente al kernel e instala sus propios manejadores de señales. Falta probar GNOME.
+4. Revisar el aviso de 16 KB.
 
 ## Límites conocidos
 
@@ -275,3 +405,5 @@ no funciona (otro dominio de SELinux); hay que hacerlo desde la propia app.
 | `fc-prueba.sh` | matriz de comandos |
 | `relink.sh` | convierte los enlaces absolutos en relativos |
 | `xfce-sesion.sh` | sesión XFCE con las variables de `start.sh`; mide panel y escritorio |
+| `sud.c`, `trap.c`, `statloop.c` | Syscall User Dispatch (no disponible), atrapar con seccomp y coste de `stat` |
+| `../traductor/traductor.c`, `../traductor/tr.sh` | el traductor (fase 1) y su lanzador de pruebas |
