@@ -1,0 +1,19 @@
+#!/bin/sh
+# Ubuntu Móvil, modo rápido: convierte enlaces simbólicos absolutos en relativos (mismo destino).
+# Sin PRoot, el kernel resolvería /usr/bin/cc -> /etc/alternatives/cc contra la raíz de Android y no lo
+# encontraría. Con PRoot todo sigue igual. Deja fuera los que apuntan a /proc, /dev y /sys (son los reales).
+# Sin argumentos: solo las carpetas donde apt y update-alternatives suelen crearlos (lo llama el hook de apt).
+# --todo: todo el sistema salvo /home y /root (una vez, al preparar el modo rápido).
+if [ "$1" = --todo ]; then
+  set -- /
+  PODA='( -path /proc -o -path /sys -o -path /dev -o -path /tmp -o -path /home -o -path /root -o -path /run -o -path /data ) -prune -o'
+else
+  set -- /etc/alternatives /usr/bin /usr/sbin /usr/local/bin /usr/lib/aarch64-linux-gnu /usr/share/java
+  PODA=
+fi
+# shellcheck disable=SC2086
+find "$@" $PODA -type l -lname '/*' -print 2>/dev/null | while IFS= read -r l; do
+  t=$(readlink "$l")
+  case "$t" in /proc|/proc/*|/dev|/dev/*|/sys|/sys/*) continue ;; esac
+  ln -sfn "$(realpath -m -s --relative-to="$(dirname "$l")" "$t")" "$l"
+done

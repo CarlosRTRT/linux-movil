@@ -90,13 +90,16 @@ class Proot(ctx: Context) {
     }
 }
 
+/** proot con sus opciones y montajes, hasta antes del directorio de trabajo y el programa. */
+fun Proot.argv(rootfs: File): List<String> =
+    listOf(libproot, "-r", rootfs.path, "-0", "--link2symlink", "--kill-on-exit", "--sysvipc", "-L",
+        "-b", "/dev", "-b", "/proc", "-b", "/sys") + binds.flatMap { listOf("-b", it) }
+
 /** Ejecuta [script] con bash dentro del rootfs de Ubuntu, pasando cada línea de salida a [onLine]. */
 fun Proot.shell(rootfs: File, script: String, onLine: (String) -> Unit): Int {
     File(rootfs, "tmp").mkdirs()
     val pb = ProcessBuilder(
-        listOf(libproot, "-r", rootfs.path, "-0", "--link2symlink", "--kill-on-exit", "--sysvipc", "-L",
-            "-b", "/dev", "-b", "/proc", "-b", "/sys") +
-            binds.flatMap { listOf("-b", it) } +
+        argv(rootfs) +
             listOf("-w", "/root", "/usr/bin/env", "-i", "HOME=/root", "TERM=xterm-256color", "LANG=C.UTF-8",
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "/bin/bash", "-c", script),

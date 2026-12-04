@@ -7,6 +7,7 @@ RELOJ=${4:-24h}
 IDIOMA=${5:-}  # idioma del teléfono, p. ej. es_US
 ANCHO=${6:-0}  # ancho del escritorio en píxeles (lo calcula la app con los ajustes de la pantalla)
 GPU=${7:-0}    # 1: la app detectó una GPU Adreno y quiere usarla; 0: dibujar con la CPU
+RAPIDO=${8:-0} # 1: modo rápido (XFCE sin PRoot): aquí solo se prepara; la app lanza la sesión (sesion-rapida.sh)
 # Aceleración por GPU: pedida por la app y con los drivers de Mesa para Adreno instalados
 USAR_GPU=0; [ "$GPU" = 1 ] && [ -f /root/.gpu-done ] && USAR_GPU=1
 
@@ -199,6 +200,16 @@ else
   # (también la configuración del sistema: Kali trae el compositor activado en /etc/xdg)
   sed -i 's/"use_compositing" type="bool" value="true"/"use_compositing" type="bool" value="false"/' \
     $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
+  if [ "$RAPIDO" = 1 ]; then
+    # Sin PRoot glibc lee los idiomas con LOCPATH, que no usa locale-archive: cada uno debe existir como carpeta
+    for l in ${LANG%%.*} ${LC_TIME%%.*}; do
+      [ -n "$l" ] && [ "$l" != C ] && [ ! -d /usr/lib/locale/$l.utf8 ] && localedef -i $l -f UTF-8 /usr/lib/locale/$l.utf8
+    done
+    export -p | grep -E '^declare -x (DISPLAY|XDG_RUNTIME_DIR|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG)=' > /tmp/sesion-rapida.env
+    [ -n "$ZONA" ] && echo "export TZ=$ZONA" >> /tmp/sesion-rapida.env
+    echo ">> preparado para el modo rápido"
+    exit 0
+  fi
   cd $H; runuser -u $U -- dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
 fi
 

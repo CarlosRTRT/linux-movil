@@ -131,6 +131,15 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
         }
+        // Modo rápido (XFCE sin PRoot): la primera vez se prepara Ubuntu con PRoot. Si falla, esta vez va con PRoot.
+        var rapido = Rapido.activado && Rapido.aplica(flavor)
+        if (rapido && !Rapido.preparado(root)) {
+            set(Phase.Installing, "Preparando el modo rápido…")
+            copyAsset("rapido-setup.sh", root)
+            copyAsset("ubuntu-movil-enlaces", root)
+            val c = proot.shell(root, "bash /root/rapido-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
+            if (c != 0) { AppLog.add(">> No se pudo preparar el modo rápido (código $c): esta vez va con PRoot"); rapido = false }
+        }
         set(Phase.Starting, "Arrancando ${flavor.title}…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)
@@ -155,9 +164,20 @@ class DesktopService : Service() {
         val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
         val idioma = java.util.Locale.getDefault().let { "${it.language}_${it.country}" } // p. ej. es_US
         val ancho = if (Desktop.x11) X11.width(this) else w // ancho del escritorio: decide la escala de XFCE
-        val code = proot.shell(root, "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma $ancho ${if (gpu) 1 else 0}") {
+        val onLine: (String) -> Unit = {
             AppLog.add(it)
             if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
+        }
+        rapido = rapido && Desktop.x11 // sin PRoot solo con el servidor X integrado
+        var code = proot.shell(root,
+            "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma $ancho ${if (gpu) 1 else 0} ${if (rapido) 1 else 0}", onLine)
+        // En modo rápido start.sh solo preparó el sistema (con PRoot): la sesión se lanza aquí, sin PRoot
+        if (rapido && !stopped && code == 0 && Desktop.phase != Phase.Ready) {
+            Rapido.preparar(this, root, proot)
+            copyAsset("sesion-rapida.sh", root)
+            val p = Rapido.proceso(this, root, "bash /root/sesion-rapida.sh").redirectErrorStream(true).start()
+            p.inputStream.bufferedReader().forEachLine(onLine)
+            code = p.waitFor()
         }
         if (stopped) return // lo detuvo el usuario
         check(Desktop.phase == Phase.Ready) { "El escritorio no arrancó (código $code). Revisa los detalles." }
