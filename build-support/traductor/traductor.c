@@ -31,6 +31,8 @@ enum {
     SYS_setuid = 146, SYS_setresgid = 149, SYS_setfsuid = 151, SYS_setfsgid = 152, SYS_setgroups = 159,
     SYS_prctl = 167, SYS_getuid = 174, SYS_getgid = 176, SYS_bind = 200, SYS_connect = 203, SYS_accept = 202,
     SYS_munmap = 215, SYS_execve = 221, SYS_mmap = 222, SYS_mprotect = 226, SYS_accept4 = 242, SYS_renameat2 = 276,
+    SYS_socket = 198, SYS_listen = 201, SYS_sendmsg = 211, SYS_recvmsg = 212, SYS_clone = 220, SYS_wait4 = 260,
+    SYS_dup3 = 24, SYS_setsid = 157,
     SYS_getrandom = 278, SYS_execveat = 281, SYS_statx = 291, SYS_rseq = 293, SYS_set_robust_list = 99,
     SYS_get_robust_list = 100, SYS_seccomp = 277, SYS_openat2 = 437, SYS_faccessat2 = 439, SYS_clone3 = 435,
     SYS_getxattr = 8, SYS_lgetxattr = 9, SYS_listxattr = 11, SYS_llistxattr = 12, SYS_setxattr = 5, SYS_lsetxattr = 6,
@@ -70,6 +72,8 @@ static char raiz2[RUTA]; static u64 nraiz2;  /* la misma, como la nombra el kern
 static char shm[RUTA];                       /* lo que PRoot monta como /dev/shm: <rootfs>/../shm */
 static char yo[RUTA];                        /* ruta de este binario, para volver a ejecutarlo en un execve */
 static char exe[RUTA];                       /* el programa, con ruta de Ubuntu: lo que ve /proc/self/exe */
+static char sock[RUTA], conf[RUTA];          /* servidor de sudo: <files>/sudo.sock y la orden de PRoot, <files>/sudo-proot */
+#define SUDO "/usr/local/lib/ubuntu-movil/rapido/sudo"
 
 static void mueve(char *d, const char *s, u64 n) { /* como memmove */
     if (d < s) { while (n--) *d++ = *s++; } else { d += n; s += n; while (n--) *--d = *--s; }
@@ -145,12 +149,12 @@ static i64 credencial(i64 n, i64 a, i64 b, i64 c) {
 }
 
 /* execve atrapado: volver a ejecutar este binario con el programa nuevo (sin instalar otra vez el filtro). */
-static i64 reejecuta(const char *prog, char *const *argv, char *const *envp) {
+static i64 reejecuta(const char *prog, char *const *argv, char *const *envp, char *modo) {
     u64 n = 0; while (argv && argv[n]) n++;
     u64 tam = (n + 6) * sizeof(char *);
     char **nv = (char **)S6(SYS_mmap, 0, tam, 3 /* RW */, 0x22 /* PRIVATE|ANON */, -1, 0);
     if ((i64)nv < 0 && (i64)nv > -4096) return (i64)nv;
-    nv[0] = yo; nv[1] = "0"; nv[2] = raiz; nv[3] = (char *)prog;
+    nv[0] = yo; nv[1] = modo; nv[2] = raiz; nv[3] = (char *)prog;
     if (n == 0) { nv[4] = (char *)prog; nv[5] = NULL; }
     else { for (u64 i = 0; i < n; i++) nv[4 + i] = argv[i]; nv[4 + n] = NULL; }
     i64 r = S3(SYS_execve, yo, nv, envp);
@@ -323,7 +327,8 @@ NI static i64 ejecuta(i64 a, i64 b, i64 c) { /* si no existe o no es ejecutable,
         r = S4(SYS_faccessat, -100, w->real, 1, 0);
         if (r == 0) prog = w->ruta;
     }
-    if (r == 0) r = reejecuta(prog, (char *const *)b, (char *const *)c);
+    /* sudo: el traductor en modo cliente le pide la orden al servidor (que la ejecuta con PRoot) */
+    if (r == 0) r = reejecuta(prog, (char *const *)b, (char *const *)c, igual(prog, SUDO) ? "s" : "0");
     suelta(w);
     return r;
 }
@@ -514,12 +519,107 @@ static int shebang(const char *ruta, char *interp, char *arg) {
     return 1;
 }
 
+/* ---------- sudo ----------
+ * Dentro de la sesión no hay root, y PRoot (un programa de Android) no puede correr bajo nuestro filtro, que no se
+ * quita y lo heredaría sin manejador. Así que, antes de instalar el filtro, se arranca un servidor sin él: escucha en
+ * <files>/sudo.sock. `sudo` es este binario en modo cliente: le manda sus descriptores 0, 1 y 2 (SCM_RIGHTS), el
+ * directorio y la orden; el servidor la ejecuta con PRoot (la orden y su entorno están en <files>/sudo-proot, que
+ * escribe la app: variables, una cadena vacía y los argumentos, separados por \0) y devuelve el código de salida. */
+struct iov { void *base; u64 len; };
+struct msg { void *name; u32 namelen; u32 pad; struct iov *iov; u64 iovlen; void *control; u64 controllen; int flags; int pad2; };
+struct sun { u16 familia; char ruta[108]; };
+#define CTL 32 /* CMSG_SPACE(3 enteros) */
+
+static int dir_sock(struct sun *a) {
+    u64 l = slen(sock); if (l >= sizeof a->ruta) return 0;
+    a->familia = 1; memcpy(a->ruta, sock, l + 1); return (int)(2 + l + 1);
+}
+
+/* Un pedido: ejecutar la orden con PRoot con los descriptores recibidos y responder con el código de salida. */
+static void atiende(i64 c) {
+    i64 m = S6(SYS_mmap, 0, 1 << 17, 3, 0x22, -1, 0); if (m < 0 && m > -4096) return;
+    char *buf = (char *)m, *cfg = buf + 65536; u8 ctl[CTL];
+    struct iov v = { buf, 65535 }; struct msg h = { 0, 0, 0, &v, 1, ctl, CTL, 0, 0 };
+    i64 n = S3(SYS_recvmsg, c, &h, 0x40000000 /* MSG_CMSG_CLOEXEC */);
+    int *fds = (int *)(ctl + 16);
+    if (n < 4 || h.controllen < 28) return;
+    buf[n] = 0;
+    i64 fc = S4(SYS_openat, -100, conf, 0x80000, 0); i64 nc = fc >= 0 ? S3(SYS_read, fc, cfg, 65535) : -1;
+    if (fc >= 0) S1(SYS_close, fc);
+    if (nc <= 0) { S3(SYS_write, fds[2], "sudo: falta la configuración de PRoot\n", 39); return; }
+    cfg[nc] = 0; cfg[nc + 1] = 0;
+    /* entorno y argumentos de PRoot, luego -w <directorio> env -i ... <orden> */
+    char *ev[64], *av[512]; int ne = 0, na = 0; char *p = cfg;
+    while (*p && ne < 63) { ev[ne++] = p; p += slen(p) + 1; } ev[ne] = NULL; p++;
+    while (p < cfg + nc && *p && na < 400) { av[na++] = p; p += slen(p) + 1; }
+    u32 argc = *(u32 *)buf; char *q = buf + 4;
+    av[na++] = "-w"; av[na++] = q; q += slen(q) + 1;
+    static char *fijo[] = { "/usr/bin/env", "-i", "HOME=/root", "TERM=xterm-256color", "LANG=C.UTF-8", "DISPLAY=:0",
+                            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" };
+    for (u32 i = 0; i < sizeof fijo / sizeof *fijo; i++) av[na++] = fijo[i];
+    for (u32 i = 0; i < argc && na < 510 && q < buf + n; i++) { av[na++] = q; q += slen(q) + 1; }
+    av[na] = NULL;
+    i64 pid = S5(SYS_clone, 17 /* SIGCHLD */, 0, 0, 0, 0);
+    if (pid == 0) {
+        S3(SYS_dup3, fds[0], 0, 0); S3(SYS_dup3, fds[1], 1, 0); S3(SYS_dup3, fds[2], 2, 0);
+        S3(SYS_execve, av[0], av, ev);
+        escribe("sudo: no se pudo lanzar PRoot\n"); S1(SYS_exit, 127);
+    }
+    int st = 0; if (pid > 0) S4(SYS_wait4, pid, &st, 0, 0);
+    int cod = (st & 0x7f) ? 128 + (st & 0x7f) : (st >> 8) & 0xff;
+    S3(SYS_write, c, &cod, 4);
+}
+
+static void servidor(void) {
+    i64 p = S5(SYS_clone, 17, 0, 0, 0, 0);
+    if (p != 0) { if (p > 0) S4(SYS_wait4, p, 0, 0, 0); return; } /* el lanzador sigue; el hijo crea el servidor y sale */
+    S0(SYS_setsid);
+    if (S5(SYS_clone, 17, 0, 0, 0, 0) != 0) S1(SYS_exit, 0);
+    struct sun a; int la = dir_sock(&a); if (!la) S1(SYS_exit, 1);
+    S3(SYS_unlinkat, -100, sock, 0);
+    i64 s = S3(SYS_socket, 1 /* AF_UNIX */, 1 | 0x80000 /* STREAM|CLOEXEC */, 0);
+    if (s < 0 || S3(SYS_bind, s, &a, la) || S2(SYS_listen, s, 8)) S1(SYS_exit, 1);
+    for (;;) {
+        while (S4(SYS_wait4, -1, 0, 1 /* WNOHANG */, 0) > 0) {}
+        i64 c = S4(SYS_accept4, s, 0, 0, 0x80000);
+        if (c < 0) continue;
+        if (S5(SYS_clone, 17, 0, 0, 0, 0) == 0) { S1(SYS_close, s); atiende(c); S1(SYS_exit, 0); }
+        S1(SYS_close, c);
+    }
+}
+
+static void cliente(char **args, i64 n) {
+    while (n > 0 && args[0][0] == '-') { /* opciones de sudo: se ignoran */
+        if (igual(args[0], "--")) { args++; n--; break; }
+        int con_valor = 0; /* -u, -g, -C... llevan un valor detrás */
+        if (args[0][2] == 0) for (const char *o = "ugCDhprtUT"; *o; o++) if (args[0][1] == *o) con_valor = 1;
+        args += con_valor ? 2 : 1; n -= con_valor ? 2 : 1;
+    }
+    if (n <= 0) muere("uso: sudo <orden>");
+    i64 m = S6(SYS_mmap, 0, 65536, 3, 0x22, -1, 0); if (m < 0 && m > -4096) muere("sin memoria");
+    char *buf = (char *)m; u64 k = 4; *(u32 *)buf = (u32)n;
+    i64 l = S2(SYS_getcwd, buf + k, 4096); if (l <= 0) { buf[k] = '/'; buf[k + 1] = 0; l = 2; }
+    else l = destraduce(buf + k, l - 1) + 1;
+    k += (u64)l;
+    for (i64 i = 0; i < n; i++) { u64 al = slen(args[i]) + 1; if (k + al >= 65536) muere("sudo: orden demasiado larga"); memcpy(buf + k, args[i], al); k += al; }
+    struct sun a; int la = dir_sock(&a);
+    i64 s = S3(SYS_socket, 1, 1 | 0x80000, 0);
+    if (s < 0 || !la || S3(SYS_connect, s, &a, la)) muere("sudo: el servicio no está en marcha (reinicia el escritorio)");
+    u8 ctl[CTL] = {0}; *(u64 *)ctl = 28; *(int *)(ctl + 8) = 1 /* SOL_SOCKET */; *(int *)(ctl + 12) = 1 /* SCM_RIGHTS */;
+    int *fds = (int *)(ctl + 16); fds[0] = 0; fds[1] = 1; fds[2] = 2;
+    struct iov v = { buf, k }; struct msg h = { 0, 0, 0, &v, 1, ctl, CTL, 0, 0 };
+    if (S3(SYS_sendmsg, s, &h, 0) < 0) muere("sudo: no se pudo enviar la orden");
+    int cod = 1; S3(SYS_read, s, &cod, 4);
+    S1(SYS_exit_group, cod);
+}
+
 __attribute__((used)) void principal(u64 *sp) {
     i64 argc = (i64)sp[0]; char **argv = (char **)(sp + 1); char **envp = argv + argc + 1;
     u64 *aux = (u64 *)envp; while (*aux) aux++; aux++;
     if (argc < 5) muere("uso: libtraductor.so <1|0> <rootfs> <programa> <argv0> [args...]");
     copia(yo, argv[0]); copia(raiz, argv[2]); nraiz = slen(raiz);
-    { u64 k = nraiz; while (k > 0 && raiz[k - 1] != '/') k--; memcpy(shm, raiz, k); memcpy(shm + k, "shm", 4); }
+    { u64 k = nraiz; while (k > 0 && raiz[k - 1] != '/') k--; memcpy(shm, raiz, k); memcpy(shm + k, "shm", 4);
+      memcpy(sock, raiz, k); memcpy(sock + k, "sudo.sock", 10); memcpy(conf, raiz, k); memcpy(conf + k, "sudo-proot", 11); }
     { /* cómo nombra el kernel la raíz (/data/user/0/x y /data/data/x son la misma carpeta) */
         i64 aqui = S4(SYS_openat, -100, ".", 0x80000 | 0x10000 /* O_DIRECTORY */, 0);
         if (aqui >= 0 && S1(SYS_chdir, raiz) == 0) {
@@ -534,7 +634,8 @@ __attribute__((used)) void principal(u64 *sp) {
     struct ksa k = { (void *)manejador, SA_SIGINFO | SA_ONSTACK | SA_RESTART, NULL, 0 };
     if (S4(SYS_rt_sigaction, SIGSYS, &k, 0, 8)) muere("sigaction");
     u64 desbloquear = BIT_SIGSYS; S4(SYS_rt_sigprocmask, 1 /* SIG_UNBLOCK */, &desbloquear, 0, 8);
-    if (argv[1][0] == '1') instala_filtro();
+    if (argv[1][0] == 's') cliente(argv + 5, argc - 5);       /* sudo (argv[4] es «sudo») */
+    if (argv[1][0] == '1') { servidor(); instala_filtro(); } /* el servidor de sudo, antes del filtro */
 
     /* programa: scripts con #! pasan por su intérprete */
     char interp[RUTA], arg[RUTA], prog[RUTA];
