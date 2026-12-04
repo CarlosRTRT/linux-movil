@@ -2,3 +2,7 @@
 *.sh text eol=lf
 gradlew text eol=lf
 *.patch -text
+app/src/main/assets/ubuntu-movil-enlaces text eol=lf
+# Binarios (librerías de Android y de glibc): nunca tocar sus bytes
+*.so binary
+*.so.6 binary

@@ -21,6 +21,7 @@ publicar el código fuente correspondiente y conservar este aviso de copyright.
 | libandroid-shmem | Dependencia de PRoot | BSD-3-Clause | https://github.com/termux/libandroid-shmem |
 | virglrenderer (`libvirgl_server.so`, `libvirglrenderer.so`) | GPU vía virgl (modo compatible) | MIT | https://gitlab.freedesktop.org/virgl/virglrenderer |
 | libepoxy, gl4es (dentro de `libepoxy.so`) | GPU vía virgl | MIT | https://github.com/anholt/libepoxy, https://github.com/ptitSeb/gl4es |
+| GNU C Library: cargador (`libglibc-ld.so`) y `libc.so.6` (`assets/rapido/`) | Modo rápido (sin PRoot) | LGPL-2.1-or-later | Paquete `libc6` 2.39-0ubuntu8.12 de Ubuntu (arm64); fuente: https://launchpad.net/ubuntu/+source/glibc/2.39-0ubuntu8.12 |
 
 Los binarios de PRoot, talloc, libandroid-shmem y virglrenderer provienen de los paquetes de
 [Termux](https://packages.termux.dev) y se ejecutan como programas independientes.
@@ -31,6 +32,12 @@ Los binarios de PRoot, talloc, libandroid-shmem y virglrenderer provienen de los
   implementa `fds_from_pixmap` de DRI3 con memoria de `/dev/dma_heap`. Parte de la idea del parche 0015 de
   [udroid-app](https://github.com/RandomCoderOrg/udroid-app) (MIT), reescrito a medida.
 - `build-support/rootfs/gpu-select.c` (`gpu-select.so`): código propio, GPL-3.0-or-later.
+- glibc (LGPL-2.1-or-later): en las copias de `ld-linux-aarch64.so.1` y `libc.so.6` se sustituyen las instrucciones
+  `svc #0` de `rseq`, `set_robust_list` y `get_robust_list` por `movn x0, #37` (devuelven `-ENOSYS`), porque el filtro
+  seccomp de las apps de Android mata el proceso si se llaman. Lo hace `build-support/bench/parchear-glibc.ps1`; el
+  resto de los binarios queda igual. Detalles en [docs/sin-proot.md](docs/sin-proot.md).
+- `build-support/bench/fdat.c` (`assets/rapido/fdat.so`): código propio, GPL-3.0-or-later. Se carga junto a
+  fakechroot (LGPL-2.1-or-later), que no se incluye en el APK.
 
 ## Descargado al instalar (no incluido en el APK)
 
@@ -40,6 +47,7 @@ Los binarios de PRoot, talloc, libandroid-shmem y virglrenderer provienen de los
   [lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container) (MIT), una compilación
   para Ubuntu 24.04 y otra para Debian testing.
 - Firefox, del repositorio APT oficial de Mozilla (MPL-2.0).
+- fakechroot (LGPL-2.1-or-later), de los repositorios de Ubuntu, solo si se activa el modo rápido.
 
 Ubuntu es una marca registrada de Canonical Ltd. y Kali Linux es una marca de OffSec Services Limited. Este proyecto
 no está afiliado ni respaldado por ninguna de las dos.

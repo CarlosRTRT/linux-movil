@@ -24,6 +24,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -119,6 +120,7 @@ class MainActivity : ComponentActivity() {
         AppLog.init(filesDir)
         if (Desktop.phase == Phase.Idle) // no cambiar de escritorio con uno en marcha
             Desktop.flavor = runCatching { Flavor.valueOf(prefs.getString("flavor", null)!!) }.getOrDefault(Flavor.Xfce)
+        rapido = prefs.getBoolean("rapido", false); Rapido.activado = rapido
         debugHook(intent)
         addOnNewIntentListener { debugHook(it) } // también con la app ya abierta
         setContent {
@@ -145,6 +147,7 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("flavor")?.let { choose(Flavor.valueOf(it)) }
         if (intent.getBooleanExtra("reporte", false)) // escribe el reporte de «Copiar registro» a files/reporte.txt
             File(filesDir, "reporte.txt").writeText(AppLog.reporte(this))
+        if (intent.hasExtra("rapido")) elegirRapido(intent.getBooleanExtra("rapido", false)) // modo rápido sin tocar la UI
         if (intent.hasExtra("cpu")) Gpu.forzarCpu = intent.getBooleanExtra("cpu", false) // probar el modo sin GPU
         if (intent.hasExtra("limite")) { // probar el aviso del límite de procesos
             LimiteProcesos.forzarAviso = intent.getBooleanExtra("limite", false)
@@ -189,6 +192,13 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("flavor", f.name).apply()
     }
 
+    /** Modo rápido (experimental): ver [Rapido]. Se aplica al próximo arranque del escritorio. */
+    private var rapido by mutableStateOf(false)
+    private fun elegirRapido(on: Boolean) {
+        rapido = on; Rapido.activado = on
+        prefs.edit().putBoolean("rapido", on).apply()
+    }
+
     @Composable
     private fun Home(onPrimary: () -> Unit, onStop: () -> Unit) {
         val phase = Desktop.phase
@@ -230,6 +240,10 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Flavor.entries.forEach { FlavorOption(it) }
+                }
+                if (Rapido.aplica(Desktop.flavor)) {
+                    Spacer(Modifier.height(10.dp))
+                    RapidoOption()
                 }
                 Spacer(Modifier.height(20.dp))
             }
@@ -364,6 +378,27 @@ class MainActivity : ComponentActivity() {
                     Text(f.blurb, style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun RapidoOption() {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(value = rapido, role = Role.Switch, onValueChange = ::elegirRapido),
+        ) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Modo rápido (experimental)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("El escritorio corre sin PRoot: programas, terminal y compilar van de 2 a 5 veces más rápido. " +
+                        "La primera vez instala lo necesario (requiere internet). Si algo falla, desactívalo.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = rapido, onCheckedChange = null)
             }
         }
     }
