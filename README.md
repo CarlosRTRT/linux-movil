@@ -6,12 +6,12 @@
 
 La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
 
-> **Estado: versión 0.1.3, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad).
+> **Estado: versión 0.1.6, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad). Incluye un **[modo rápido experimental](#modo-rápido-el-traductor-sin-proot)** que ejecuta el escritorio sin PRoot.
 
 <details>
 <summary><b>English summary</b></summary>
 
-Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ubuntu XFCE or Kali Linux) on your phone: one app, no root, GPU-accelerated through the Adreno GPU (Mesa freedreno/Turnip), with its own embedded X server (a patched termux-x11) and PRoot as the container. Built for Samsung DeX use. It currently works only on Qualcomm Adreno GPUs; tested on an Adreno 740 (Galaxy S23 Ultra). The app itself is in Spanish; the installed systems follow the phone's language. Download the signed APK from [Releases](https://github.com/CarlosRTRT/linux-movil/releases). Technical details are in the sections below (in Spanish). Issues and pull requests are very welcome, especially test reports on other phones and GPUs.
+Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ubuntu XFCE or Kali Linux) on your phone: one app, no root, GPU-accelerated through the Adreno GPU (Mesa freedreno/Turnip), with its own embedded X server (a patched termux-x11) and PRoot as the container. Built for Samsung DeX use. An experimental fast mode runs the desktop without PRoot: an own seccomp-based syscall translator (no ptrace, no root) traps only path syscalls and translates them in-process, with each distro's glibc unmodified (5x faster process spawning, ~20x faster file access; details in [docs/sin-proot.md](docs/sin-proot.md)). It currently works only on Qualcomm Adreno GPUs; tested on an Adreno 740 (Galaxy S23 Ultra). The app itself is in Spanish; the installed systems follow the phone's language. Download the signed APK from [Releases](https://github.com/CarlosRTRT/linux-movil/releases). Technical details are in the sections below (in Spanish). Issues and pull requests are very welcome, especially test reports on other phones and GPUs.
 </details>
 
 ## Qué incluye
@@ -19,6 +19,7 @@ Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ub
 - **Tres escritorios** para elegir: Ubuntu GNOME, Ubuntu XFCE y Kali Linux (XFCE). Kali va en un sistema aparte del de Ubuntu.
 - **GPU del teléfono**: el escritorio y las apps 3D se dibujan con la Adreno. En glmark2 se pasa de ~5 FPS por CPU a ~270–280 FPS.
 - **Arranque rápido**: XFCE en ~1 s y GNOME en ~4 s (empezó tardando casi un minuto).
+- **Modo rápido (experimental)**: el escritorio corre sin PRoot, con un traductor propio de llamadas al sistema. Lanzar procesos es ~5 veces más rápido y trabajar con archivos ~20 veces; funcionan Firefox, VS Code, compiladores, binarios estáticos y programas en Go. En los tres escritorios. Ver [Modo rápido](#modo-rápido-el-traductor-sin-proot).
 - **Una sola app**: lleva su propio servidor X; no necesitas instalar Termux ni Termux:X11.
 - **Firefox** oficial de Mozilla, usuario normal con `sudo` sin contraseña.
 - **En español**, con la zona horaria, la hora (12/24 h) y el idioma del teléfono.
@@ -96,6 +97,25 @@ Sin root no se puede hacer `chroot`, así que se usa **PRoot** (de Termux), que 
 - El sistema se descarga y **se verifica con la suma SHA-256 oficial** de Ubuntu o de Kali, y se extrae en Kotlin (Apache Commons Compress) rechazando rutas que se salgan de su carpeta. El borrado de un sistema no sigue enlaces simbólicos (uno que apunte a `/sdcard` no puede arrastrar tus archivos).
 - Un **servicio en primer plano** (`specialUse`) evita que Android congele la app (con la app «en caché», el servidor X se paraba). «Detener» termina todos los procesos del `uid` de la app.
 
+### Modo rápido: el traductor (sin PRoot)
+
+PRoot es lento porque detiene el programa en cada llamada al sistema (`ptrace`). Con el interruptor **«Modo rápido (experimental)»**, el escritorio corre a través de un **traductor propio**, [`libtraductor.so`](build-support/traductor/traductor.c): un binario estático de ~50 KB, sin libc, que no usa `ptrace` ni root.
+
+- Instala su propio **filtro seccomp**, que atrapa (con `SIGSYS`) solo las llamadas que llevan rutas. Su manejador las traduce a la carpeta del sistema y las repite. Las demás llamadas pasan sin coste.
+- **Emula las llamadas que bloquea Android** (`set_robust_list`, `rseq`, `accept`, las de credenciales…): la glibc de Ubuntu y la de Kali funcionan **sin modificarlas**.
+- **Carga él mismo cada programa** y su `ld.so`; un `execve` atrapado vuelve a pasar por el traductor.
+- Resuelve los **enlaces simbólicos absolutos** solo cuando una llamada falla (no siempre, como PRoot) y copia los enlaces duros que Android rechaza.
+- Lo que necesita root sigue con PRoot: `start.sh` prepara la sesión con PRoot y **`sudo`** pasa las órdenes a un servidor que las ejecuta con PRoot sobre la misma terminal (`sudo apt install` funciona).
+
+| S23 Ultra, app en primer plano | PRoot | modo rápido |
+|---|---|---|
+| un `stat` | 88 µs | ~3 µs |
+| lanzar 200 procesos | 1,3 s | 0,24 s |
+| recorrer 5 700 archivos (`ls -R`) | 0,62 s | 0,03 s |
+| arrancar XFCE / Firefox | ~1,4 s / ~2,5 s | ~0,6 s / ~1,2 s |
+
+Todo el proceso —qué restricciones tiene Android, cada problema encontrado y cómo se resolvió, y cómo medir sin engañarse— está en **[docs/sin-proot.md](docs/sin-proot.md)**.
+
 ### El servidor X: termux-x11 integrado y parcheado
 
 [termux-x11](https://github.com/termux/termux-x11) está como submódulo (`third_party/termux-x11`) y se compila como el módulo `:lorie`.
@@ -138,19 +158,24 @@ app/src/main/java/com/coddily/ubuntu/
   Desktop.kt         Estado, servicio en primer plano y secuencia de instalación/arranque
   Rootfs.kt          Sistemas (Ubuntu, Kali): descarga verificada, extracción, borrado seguro
   Proot.kt           Lanzador de PRoot, montajes y /proc simulados, virgl
+  Rapido.kt          Modo rápido: lanza la sesión con el traductor y prepara el servidor de sudo
   Gpu.kt             Detección de la GPU Adreno (si no hay, la sesión se dibuja con la CPU)
   LimiteProcesos.kt  Detección del límite de procesos de Android 12+ (para avisar al usuario)
   X11.kt             Arranque del servidor X integrado y valores de la pantalla
   XServerMain.java   Punto de entrada del servidor X (app_process)
 app/src/main/assets/
   start.sh           Arranque de la sesión (se ejecuta dentro del sistema)
+  sesion-rapida.sh   Sesión del modo rápido (a través del traductor)
   setup*.sh          Instalación de XFCE, GNOME y Kali
   gpu-setup.sh       Mesa para Adreno      extras.sh   sudo, Firefox y español
   gpu-select.so      Selección de driver por proceso (fuente en build-support/rootfs)
-app/src/main/jniLibs/arm64-v8a/   PRoot, talloc, virgl… (de los paquetes de Termux)
+app/src/main/jniLibs/arm64-v8a/   PRoot, talloc, virgl… (de los paquetes de Termux) y libtraductor.so
 third_party/termux-x11            Servidor X y pantalla (submódulo)
 third_party/patches/termux-x11    Nuestro parche a termux-x11
+build-support/traductor/          El traductor del modo rápido (traductor.c) y su lanzador de pruebas
+build-support/bench/              Benchmarks y experimentos del modo rápido
 build-support/                    gpu-select.c y ayudas para compilar en Windows
+docs/sin-proot.md                 Cómo y por qué funciona el modo rápido, con mediciones
 ```
 
 ## Compilar
@@ -186,14 +211,15 @@ adb shell am start --activity-single-top -n com.coddily.ubuntu/.MainActivity --e
 adb shell run-as com.coddily.ubuntu cat files/setup.log                                            # registro con hora
 ```
 
-`flavor` acepta `Xfce`, `Gnome` y `Kali`. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar).
+`flavor` acepta `Xfce`, `Gnome` y `Kali`. `--ez rapido true` (o `false`) activa o desactiva el modo rápido sin tocar la pantalla. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar).
 
 ## Limitaciones conocidas
 
 - **La aceleración es solo para GPU Adreno.** En otras GPU se usa la CPU (más lento); ese modo se probó forzándolo en una Adreno, no en un teléfono sin ella.
 - Firefox funciona **sin su sandbox de pestañas** (limitación de PRoot).
 - Con el driver `kgsl` como compositor, las ventanas se leen vacías; por eso GNOME usa Zink. Sin resolver.
-- PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo.
+- PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo. El modo rápido lo evita, pero es experimental.
+- En modo rápido, VS Code (Electron) dibuja sin GPU: el proceso de GPU de Chromium no arranca y sigue por software.
 - No hay `systemd` ni `snap`.
 - En Kali, Firefox sale en inglés; en Ubuntu XFCE, la Terminal y el gestor de archivos tienen los menús en inglés.
 - Probada solo en Android 17. En Android 12 y 13 el límite de procesos solo se quita con `adb`.
@@ -202,7 +228,7 @@ adb shell run-as com.coddily.ubuntu cat files/setup.log                         
 
 **Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
-Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno) y ver si otras GPU pueden usar su aceleración.
+Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno), sonido, la pantalla externa (estilo DeX) y ver si otras GPU pueden usar su aceleración.
 
 ## Licencia y créditos
 
