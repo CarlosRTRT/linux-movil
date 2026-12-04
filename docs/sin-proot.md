@@ -330,7 +330,7 @@ archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
 2. ~~Enlaces relativos a otro descriptor de directorio~~ Hecho: se lee su carpeta en `/proc/self/fd/N` y se
    resuelve desde ahí (`openat(fd, "x/y")` con un enlace absoluto por medio).
 3. ~~Probar Go~~ Hecho: `fzf` (escrito en Go) se instala con `sudo apt` y funciona: Go hace sus llamadas
-   directamente al kernel e instala sus propios manejadores de señales. GNOME: hecho (ver abajo).
+   directamente al kernel e instala sus propios manejadores de señales. GNOME: hecho (ver «Integración en la app»).
 4. Revisar el aviso de 16 KB.
 
 ## Límites conocidos
