@@ -4,6 +4,12 @@
 export HOME=/home/usuario USER=usuario LOGNAME=usuario
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 cd "$HOME"
+# Sonido (configuración escrita por start.sh): salida por la tubería que lee la app
+if command -v pulseaudio >/dev/null && [ -f /etc/pulse/ubuntu-movil.pa ]; then
+  pulseaudio --kill 2>/dev/null
+  pulseaudio --daemonize=yes --exit-idle-time=-1 -n -F /etc/pulse/ubuntu-movil.pa --disable-shm=yes \
+    --log-target=file:/tmp/pulse.log && echo ">> sonido listo"
+fi
 if [ "$SESION" = gnome ]; then
   # Bus del sistema (lo necesita GNOME); configuración preparada por start.sh
   mkdir -p /run/dbus; rm -f /run/dbus/pid /run/dbus/system_bus_socket

@@ -22,6 +22,7 @@ Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ub
 - **Modo rápido (experimental)**: el escritorio corre sin PRoot, con un traductor propio de llamadas al sistema. Lanzar procesos es ~5 veces más rápido y trabajar con archivos ~20 veces; funcionan Firefox, VS Code, compiladores, binarios estáticos y programas en Go. En los tres escritorios. Ver [Modo rápido](#modo-rápido-el-traductor-sin-proot).
 - **Una sola app**: lleva su propio servidor X; no necesitas instalar Termux ni Termux:X11.
 - **Firefox** oficial de Mozilla, usuario normal con `sudo` sin contraseña.
+- **Sonido** por el altavoz o los auriculares del teléfono, también en modo rápido.
 - **En español**, con la zona horaria, la hora (12/24 h) y el idioma del teléfono.
 - **Todo automático**: al pulsar «Instalar y empezar» se descarga, verifica e instala el sistema, el escritorio, la GPU, Firefox y el idioma.
 - **Control**: botón «Detener» en la notificación y «Empezar de cero» para borrar un sistema y reinstalarlo si algo se rompe.
@@ -146,6 +147,10 @@ Todo el proceso —qué restricciones tiene Android, cada problema encontrado y 
 | Todo diminuto a 3088×1440 | XFCE usa escala 1 | `WindowScalingFactor=2` y tema HiDPI si el escritorio mide ≥ 2500 px |
 | Toques cercanos fallaban (VNC) | noVNC «pega» un toque al anterior si cae a menos de 50 px | Umbral de doble toque ajustado |
 
+### El sonido
+
+PulseAudio corre dentro del sistema con una única salida, «Android» (`module-pipe-sink`), que escribe el audio (PCM de 16 bits, 48 kHz, estéreo) en la tubería `/tmp/.audio-pipe`. La app la lee y la reproduce con `AudioTrack` ([`Audio.kt`](app/src/main/java/com/coddily/ubuntu/Audio.kt)). PulseAudio también escribe el silencio: tras 1 s seguido, la pista de Android se pausa para no gastar batería. Va sin memoria compartida (`--disable-shm`), que entre procesos de PRoot no funciona bien. Se instala solo en el primer arranque ([`audio-setup.sh`](app/src/main/assets/audio-setup.sh)). En modo rápido, PulseAudio corre a través del traductor igual que el resto de la sesión.
+
 ### El usuario, el idioma y la hora
 
 La sesión corre como `usuario` (con `sudo` sin contraseña) mediante `runuser`: GNOME, Archivos y Firefox se quejan como root. **Dentro de PRoot los permisos son simulados, así que es por compatibilidad, no por seguridad.** La app pasa al arranque la zona horaria, el formato 12/24 h y el idioma del teléfono; la fecha usa el *locale* del país de la zona horaria (en `es_US` falta «a. m./p. m.» y GNOME mostraba 24 h).
@@ -159,6 +164,7 @@ app/src/main/java/com/coddily/ubuntu/
   Rootfs.kt          Sistemas (Ubuntu, Kali): descarga verificada, extracción, borrado seguro
   Proot.kt           Lanzador de PRoot, montajes y /proc simulados, virgl
   Rapido.kt          Modo rápido: lanza la sesión con el traductor y prepara el servidor de sudo
+  Audio.kt           Sonido: lee la tubería de PulseAudio y la reproduce con AudioTrack
   Gpu.kt             Detección de la GPU Adreno (si no hay, la sesión se dibuja con la CPU)
   LimiteProcesos.kt  Detección del límite de procesos de Android 12+ (para avisar al usuario)
   X11.kt             Arranque del servidor X integrado y valores de la pantalla
@@ -168,6 +174,7 @@ app/src/main/assets/
   sesion-rapida.sh   Sesión del modo rápido (a través del traductor)
   setup*.sh          Instalación de XFCE, GNOME y Kali
   gpu-setup.sh       Mesa para Adreno      extras.sh   sudo, Firefox y español
+  audio-setup.sh     PulseAudio (sonido)
   gpu-select.so      Selección de driver por proceso (fuente en build-support/rootfs)
 app/src/main/jniLibs/arm64-v8a/   PRoot, talloc, virgl… (de los paquetes de Termux) y libtraductor.so
 third_party/termux-x11            Servidor X y pantalla (submódulo)
@@ -228,7 +235,7 @@ adb shell run-as com.coddily.ubuntu cat files/setup.log                         
 
 **Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
-Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno), sonido, la pantalla externa (estilo DeX) y ver si otras GPU pueden usar su aceleración.
+Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno), micrófono, la pantalla externa (estilo DeX) y ver si otras GPU pueden usar su aceleración.
 
 ## Licencia y créditos
 

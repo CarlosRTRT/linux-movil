@@ -121,6 +121,22 @@ else
 fi
 chmod +x /usr/local/bin/gpu
 
+# Sonido: PulseAudio con una salida «Android» que escribe PCM (16 bits, 48 kHz, estéreo) en /tmp/.audio-pipe; la app
+# la lee y la reproduce con AudioTrack (Audio.kt). Sin memoria compartida: entre procesos de PRoot no funciona bien.
+if command -v pulseaudio >/dev/null; then
+  cat > /etc/pulse/ubuntu-movil.pa <<'PA'
+load-module module-native-protocol-unix auth-anonymous=1
+load-module module-pipe-sink file=/tmp/.audio-pipe sink_name=android format=s16le rate=48000 channels=2 sink_properties=device.description=Android
+set-default-sink android
+PA
+fi
+sonido() { # $1: cómo lanzar como el usuario (runuser con PRoot; nada en modo rápido)
+  command -v pulseaudio >/dev/null || return 0
+  $1 env XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR HOME=$H pulseaudio --kill 2>/dev/null
+  $1 env XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR HOME=$H pulseaudio --daemonize=yes --exit-idle-time=-1 -n \
+    -F /etc/pulse/ubuntu-movil.pa --disable-shm=yes --log-target=file:/tmp/pulse.log && echo ">> sonido listo"
+}
+
 # Modo rápido: guardar las variables de la sesión para sesion-rapida.sh (la lanza la app sin PRoot) y terminar
 modo_rapido() {
   export -p | grep -E '^declare -x (DISPLAY|XDG_[A-Z_]+|GNOME_SHELL_SESSION_MODE|LD_PRELOAD|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG)=' > /tmp/sesion-rapida.env
@@ -175,6 +191,7 @@ if [ "$SESSION" = gnome ]; then
   # Variables de prueba sin recompilar la app
   if [ -f /root/.session-env ]; then . /root/.session-env; echo ">> variables de prueba: $(tr '\n' ' ' < /root/.session-env)"; fi
   [ "$RAPIDO" = 1 ] && modo_rapido
+  sonido "runuser -u $U --"
   cd $H; runuser -u $U -- dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
 else
   # Sin compositor: por VNC no aporta nada y cuesta CPU; con termux-x11 deja la pantalla negra
@@ -214,6 +231,7 @@ else
   sed -i 's/"use_compositing" type="bool" value="true"/"use_compositing" type="bool" value="false"/' \
     $H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>/dev/null
   [ "$RAPIDO" = 1 ] && modo_rapido
+  sonido "runuser -u $U --"
   cd $H; runuser -u $U -- dbus-launch --exit-with-session startxfce4 > /tmp/session.log 2>&1 &
 fi
 

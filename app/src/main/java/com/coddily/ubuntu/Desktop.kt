@@ -131,6 +131,12 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/extras.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar Firefox (código $c): se reintentará en el próximo arranque")
         }
+        if (!File(root, "root/.audio-1-done").exists()) { // sonido: PulseAudio (también en instalaciones ya hechas)
+            set(Phase.Installing, "Instalando el sonido…")
+            copyAsset("audio-setup.sh", root)
+            val c = proot.shell(root, "bash /root/audio-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
+            if (c != 0) AppLog.add(">> No se pudo instalar el sonido (código $c): se reintentará en el próximo arranque")
+        }
         // Modo rápido (XFCE sin PRoot, con el traductor): no necesita preparar nada
         var rapido = Rapido.activado && Rapido.aplica(flavor)
         set(Phase.Starting, "Arrancando ${flavor.title}…")
@@ -159,7 +165,7 @@ class DesktopService : Service() {
         val ancho = if (Desktop.x11) X11.width(this) else w // ancho del escritorio: decide la escala de XFCE
         val onLine: (String) -> Unit = {
             AppLog.add(it)
-            if (it == "READY") set(Phase.Ready, "Escritorio en marcha")
+            if (it == "READY") { set(Phase.Ready, "Escritorio en marcha"); Audio.iniciar(root) }
         }
         rapido = rapido && Desktop.x11 // sin PRoot solo con el servidor X integrado
         var code = proot.shell(root,
@@ -197,6 +203,7 @@ class DesktopService : Service() {
 
     override fun onDestroy() {
         stopped = true
+        Audio.detener()
         Desktop.killAll()
         // Sin escritorio, su pantalla no sirve: cerrarla en vez de dejarla en negro
         com.termux.x11.MainActivity.getInstances().toList().forEach { it.finish() }

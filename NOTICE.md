@@ -42,6 +42,7 @@ Los binarios de PRoot, talloc, libandroid-shmem y virglrenderer provienen de los
   [lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container) (MIT), una compilación
   para Ubuntu 24.04 y otra para Debian testing.
 - Firefox, del repositorio APT oficial de Mozilla (MPL-2.0).
+- PulseAudio (sonido), de los repositorios de cada sistema (LGPL-2.1-or-later).
 
 Ubuntu es una marca registrada de Canonical Ltd. y Kali Linux es una marca de OffSec Services Limited. Este proyecto
 no está afiliado ni respaldado por ninguna de las dos.
