@@ -213,8 +213,21 @@ static int canoniza(const char *entrada, int seguir, struct trabajo *w) {
 }
 /* Ruta real (de Android) de la versión resuelta, o NULL si no hay nada que reintentar. */
 static const char *resuelta_en(const char *p, int seguir, struct trabajo *w, i64 dirfd) {
-    /* relativas: solo al directorio actual (relativas a otro descriptor: pendiente) */
-    if (!p || !p[0] || !w || (p[0] != '/' && dirfd != -100) || !canoniza(p, seguir, w)) return NULL;
+    if (!p || !p[0] || !w) return NULL;
+    if (p[0] != '/' && dirfd != -100) {
+        /* relativa a otro descriptor: su carpeta (de /proc/self/fd/N), en ruta de Ubuntu, más la ruta */
+        char *f = w->dest; u64 k = cpy(f, "/proc/self/fd/"); u64 v = (u64)dirfd, d = 1;
+        while (v / d >= 10) d *= 10;
+        for (; d; d /= 10) f[k++] = (char)('0' + (v / d) % 10);
+        f[k] = 0;
+        i64 l = S4(SYS_readlinkat, -100, f, w->nuevo, RUTA - 1);
+        if (l <= 0) return NULL;
+        w->nuevo[l] = 0;
+        i64 m = destraduce(w->nuevo, l); /* fuera del sistema (p. ej. /data/...): queda como ruta de Android */
+        if (w->nuevo[0] != '/' || (u64)m + 2 + slen(p) >= RUTA) return NULL;
+        w->nuevo[m] = '/'; cpy(w->nuevo + m + 1, p);
+        if (!canoniza(w->nuevo, seguir, w)) return NULL;
+    } else if (!canoniza(p, seguir, w)) return NULL;
     const char *r = traduce(w->ruta, w->real);
     return r == w->ruta ? NULL : r;
 }

@@ -317,8 +317,10 @@ archivo creando el destino en exclusiva, igual que hacía `fdat.so`.
 **Pendiente:**
 
 1. ~~Integrarlo en la app~~ Hecho: el modo rápido de la app usa el traductor, en Ubuntu y en Kali, con `sudo`.
-2. Enlaces relativos a otro descriptor de directorio (`openat(fd, "x/y")` con un enlace absoluto por medio).
-3. Probar Go y GNOME.
+2. ~~Enlaces relativos a otro descriptor de directorio~~ Hecho: se lee su carpeta en `/proc/self/fd/N` y se
+   resuelve desde ahí (`openat(fd, "x/y")` con un enlace absoluto por medio).
+3. ~~Probar Go~~ Hecho: `fzf` (escrito en Go) se instala con `sudo apt` y funciona: Go hace sus llamadas
+   directamente al kernel e instala sus propios manejadores de señales. Falta probar GNOME.
 4. Revisar el aviso de 16 KB.
 
 ## Límites conocidos
