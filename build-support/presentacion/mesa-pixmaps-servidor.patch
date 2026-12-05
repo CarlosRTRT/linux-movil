@@ -1,0 +1,164 @@
+diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
+index 166a88a..c69e915 100644
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -1300,6 +1300,8 @@ struct x11_swapchain {
+    struct wsi_swapchain                        base;
+ 
+    bool                                         has_dri3_modifiers;
++   /* Ubuntu Móvil: the images are server-allocated pixmaps (see x11_image_init_server_pixmap) */
++   bool                                         server_pixmaps;
+    bool                                         has_mit_shm;
+    bool                                         has_async_may_tear;
+    bool                                         msc_estimate_is_stable;
+@@ -2688,6 +2690,113 @@ alloc_shm(struct wsi_image *imagew, unsigned size)
+ #endif
+ }
+ 
++#ifdef HAVE_X11_DRM
++/* Ubuntu Móvil (MESA_VK_WSI_SERVER_PIXMAPS=1): instead of allocating the image and handing it to the X server,
++ * ask the server for a pixmap (CreatePixmap + DRI3 BuffersFromPixmap) and render straight into its memory.
++ * Our X server (termux-x11) backs it with an Android AHardwareBuffer, which the Android side can display
++ * without copying; a dma-buf from Mesa can't be imported there (no EGL_EXT_image_dma_buf_import). Linear only.
++ */
++static VkResult
++x11_image_init_server_pixmap(struct x11_swapchain *chain,
++                             const VkSwapchainCreateInfoKHR *pCreateInfo,
++                             struct x11_image *image)
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   const struct wsi_image_info *info = &chain->base.image_info;
++   struct wsi_image *img = &image->base;
++   VkResult result = VK_ERROR_INITIALIZATION_FAILED;
++
++   memset(img, 0, sizeof(*img));
++   img->dma_buf_fd = -1;
++   for (uint32_t i = 0; i < WSI_ES_COUNT; i++)
++      img->explicit_sync[i].fd = -1;
++
++   image->pixmap = xcb_generate_id(chain->conn);
++   xcb_create_pixmap(chain->conn, chain->depth, image->pixmap, chain->window,
++                     pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height);
++   xcb_dri3_buffers_from_pixmap_reply_t *reply =
++      xcb_dri3_buffers_from_pixmap_reply(chain->conn,
++                                         xcb_dri3_buffers_from_pixmap(chain->conn, image->pixmap), NULL);
++   if (!reply)
++      goto fail;
++
++   int *fds = xcb_dri3_buffers_from_pixmap_reply_fds(chain->conn, reply);
++   bool linear = reply->nfd == 1 && reply->modifier == DRM_FORMAT_MOD_LINEAR;
++   img->dma_buf_fd = reply->nfd > 0 ? fds[0] : -1;
++   for (int i = 1; i < reply->nfd; i++)
++      close(fds[i]);
++   img->row_pitches[0] = xcb_dri3_buffers_from_pixmap_strides(reply)[0];
++   img->offsets[0] = xcb_dri3_buffers_from_pixmap_offsets(reply)[0];
++   free(reply);
++   if (!linear || img->dma_buf_fd < 0)
++      goto fail;
++
++   const VkSubresourceLayout plane = { .offset = img->offsets[0], .rowPitch = img->row_pitches[0] };
++   const VkImageDrmFormatModifierExplicitCreateInfoEXT explicit_mod = {
++      .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
++      .drmFormatModifier = DRM_FORMAT_MOD_LINEAR,
++      .drmFormatModifierPlaneCount = 1,
++      .pPlaneLayouts = &plane,
++   };
++   const VkExternalMemoryImageCreateInfo ext_mem = {
++      .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
++      .pNext = &explicit_mod,
++      .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
++   };
++   VkImageFormatListCreateInfo format_list = info->format_list;
++   VkImageCreateInfo create = info->create;
++   create.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
++   create.pNext = &ext_mem;
++   if (create.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) {
++      format_list.pNext = create.pNext;
++      create.pNext = &format_list;
++   }
++   result = wsi->CreateImage(chain->base.device, &create, &chain->base.alloc, &img->image);
++   if (result != VK_SUCCESS)
++      goto fail;
++
++   VkMemoryRequirements reqs;
++   wsi->GetImageMemoryRequirements(chain->base.device, img->image, &reqs);
++   const VkImportMemoryFdInfoKHR import = {
++      .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
++      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
++      .fd = os_dupfd_cloexec(img->dma_buf_fd), /* the driver owns it on success */
++   };
++   const VkMemoryDedicatedAllocateInfo dedicated = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
++      .pNext = &import,
++      .image = img->image,
++   };
++   const VkMemoryAllocateInfo alloc = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++      .pNext = &dedicated,
++      .allocationSize = reqs.size,
++      .memoryTypeIndex = wsi_select_device_memory_type(wsi, reqs.memoryTypeBits),
++   };
++   result = import.fd < 0 ? VK_ERROR_OUT_OF_HOST_MEMORY
++                          : wsi->AllocateMemory(chain->base.device, &alloc, &chain->base.alloc, &img->memory);
++   if (result != VK_SUCCESS) {
++      if (import.fd >= 0)
++         close(import.fd);
++      goto fail;
++   }
++   result = wsi->BindImageMemory(chain->base.device, img->image, img->memory, 0);
++   if (result != VK_SUCCESS)
++      goto fail;
++
++   img->drm_modifier = DRM_FORMAT_MOD_LINEAR;
++   img->num_planes = 1;
++   img->sizes[0] = reqs.size;
++   return VK_SUCCESS;
++
++fail:
++   fprintf(stderr, "MESA: server pixmap for the swapchain failed (%d)\n", result);
++   wsi_destroy_image(&chain->base, img);
++   xcb_discard_reply(chain->conn, xcb_free_pixmap(chain->conn, image->pixmap).sequence);
++   return result != VK_SUCCESS ? result : VK_ERROR_INITIALIZATION_FAILED;
++}
++#endif
++
+ static VkResult
+ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+                const VkSwapchainCreateInfoKHR *pCreateInfo,
+@@ -2696,6 +2805,11 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+ {
+    VkResult result;
+ 
++#ifdef HAVE_X11_DRM
++   if (chain->server_pixmaps)
++      result = x11_image_init_server_pixmap(chain, pCreateInfo, image);
++   else
++#endif
+    result = wsi_create_image(&chain->base, &chain->base.image_info,
+                              &image->base);
+    if (result != VK_SUCCESS)
+@@ -2731,6 +2845,8 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+       xcb_discard_reply(chain->conn, cookie.sequence);
+       goto out_fence;
+    }
++   if (chain->server_pixmaps)
++      goto out_fence; /* the pixmap already exists: it is the image's memory */
+    image->pixmap = xcb_generate_id(chain->conn);
+ 
+    if (image->base.drm_modifier != DRM_FORMAT_MOD_INVALID) {
+@@ -3529,6 +3645,15 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    chain->status = VK_SUCCESS;
+    chain->has_dri3_modifiers = wsi_conn->has_dri3_modifiers &&
+                                 use_modifiers(wsi_device);
++   /* Not image_info.image_type: wsi_configure_image() clears it. Without sw, X11 images are DRM ones. */
++   chain->server_pixmaps = chain->has_dri3_modifiers && !wsi_device->sw &&
++                           chain->base.blit.type == WSI_SWAPCHAIN_NO_BLIT &&
++                           !chain->base.image_info.explicit_sync &&
++                           debug_get_bool_option("MESA_VK_WSI_SERVER_PIXMAPS", false);
++   if (debug_get_bool_option("MESA_VK_WSI_SERVER_PIXMAPS", false))
++      fprintf(stderr, "MESA: server pixmaps %s (dri3 modifiers %d, sw %d, explicit sync %d, blit %d)\n",
++              chain->server_pixmaps ? "on" : "OFF", chain->has_dri3_modifiers, wsi_device->sw,
++              chain->base.image_info.explicit_sync, chain->base.blit.type);
+    chain->has_mit_shm = wsi_conn->has_mit_shm;
+    chain->has_async_may_tear = present_caps & XCB_PRESENT_CAPABILITY_ASYNC_MAY_TEAR;
+    chain->has_reliable_msc = !wsi_conn->is_xwayland;
