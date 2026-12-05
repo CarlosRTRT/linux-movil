@@ -131,6 +131,7 @@ Todo el proceso —qué restricciones tiene Android, cada problema encontrado y 
 - **Sin compresión UBWC en todas las Adreno:** hacía parpadear la pantalla (en la 740 y en la 644 con GNOME); con `FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc` va estable al mismo ritmo (lfdevs/mesa-for-android-container#99).
 - **GNOME compone con Zink** (OpenGL sobre el Vulkan de Turnip): con el driver GL `kgsl` directo las texturas de ventana que entrega el servidor X se leen vacías. Pero las **apps usan `kgsl`**, porque con Zink las apps GTK4 dejaban restos al redimensionar. Lo decide por proceso [`gpu-select.so`](build-support/rootfs/gpu-select.c), una librería de 3,6 KB cargada con `LD_PRELOAD` (Zink para `gnome-shell`, `kgsl` para el resto).
 - `MESA_VK_WSI_PRESENT_MODE=immediate`: en modo FIFO, GNOME esperaba para siempre la confirmación de presentación del servidor X y se congelaba.
+- **:** termux-x11 muestra directamente los búferes a pantalla completa que entrega Mesa en vez de copiarlos antes a la pantalla raíz (lo tenía desactivado con Turnip, por el problema de UBWC ya resuelto). GNOME a pantalla completa: 212 → 268 FPS en glmark2. Sigue habiendo una copia por CPU al subir el cuadro a Android; eliminarla del todo es el siguiente experimento.
 - Comando `gpu <programa>` para lanzar algo con la GPU a mano.
 - Respaldo **VNC** (Xtigervnc + noVNC en un `WebView`) y **virgl** para 3D, si el servidor X integrado no arranca.
 

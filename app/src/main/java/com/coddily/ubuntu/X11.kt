@@ -47,6 +47,10 @@ object X11 {
             put("TMPDIR", File(rootfs, "tmp").path)
             put("XLORIE_LIB", File(ctx.applicationInfo.nativeLibraryDir, "libXlorie.so").path)
             if (File(rootfs, "root/.x11-debug").exists()) put("TERMUX_X11_DEBUG", "1")
+            // Mostrar directamente los búferes a pantalla completa que entrega Mesa (GNOME, juegos) en vez de copiarlos
+            // primero a la pantalla raíz. termux-x11 lo desactiva con Turnip ("no funciona bien"): era la compresión
+            // UBWC, que ya va desactivada. S23, glmark2 a pantalla completa: 212 -> 268 FPS.
+            put("TERMUX_X11_FORCE_FLIP", "1")
             // Pruebas: variables extra para el servidor X (una por línea, NOMBRE=valor), sin recompilar
             File(rootfs, "root/.x11-env").takeIf { it.exists() }?.readLines()?.forEach { l ->
                 l.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { put(it[0].trim(), it[1].trim()) }
