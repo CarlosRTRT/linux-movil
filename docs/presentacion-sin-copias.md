@@ -51,6 +51,32 @@ Cómo repetirla: compilar `ahb_srv.c` con el NDK y `vk_cliente.c` en Ubuntu (`gc
 -lvulkan`, necesita `libvulkan-dev`), y lanzar ambos con `run-as` (mismo dominio de SELinux, para el socket):
 primero `ahb_srv`, luego `vk_cliente` con el traductor y `gpu`.
 
+## Nuestro propio Turnip (tanda 1, hecho)
+
+Para cambiar cómo presenta Mesa hay que compilarlo. Basta con Turnip (el driver Vulkan): ahí vive el WSI de X11 y Zink
+(OpenGL sobre Vulkan, el de GNOME) lo usa por debajo; el resto del Mesa de lfdevs se queda igual.
+
+- Código: el mismo commit que la versión de lfdevs que instala la app (`b84f02a`, `mesa-27.0.0-devel-20261025-r2`).
+- Se compila **en el propio teléfono**, dentro de Ubuntu: `build-support/presentacion/compila-turnip.sh`, unos
+  3 minutos con 8 núcleos. Se instala aparte en `/opt/mesa-propio` y se elige por programa con
+  `VK_DRIVER_FILES=/opt/mesa-propio/share/vulkan/icd.d/freedreno_icd.aarch64.json`.
+- Preparación (una vez): con la orden `sh` de la app (necesita root, PRoot) `apt-get install ninja-build python3-venv
+  python3-mako python3-yaml python3-packaging libdrm-dev glslang-tools bison flex libx11-xcb-dev libxcb-dri3-dev
+  libxcb-present-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-randr0-dev libxcb-shm0-dev libxshmfence-dev
+  libxrandr-dev libexpat1-dev libzstd-dev zlib1g-dev pkg-config git`; Meson ≥ 1.4 (Ubuntu trae 1.3) en un venv:
+  `python3 -m venv --system-site-packages /opt/meson && /opt/meson/bin/pip install 'meson>=1.5,<1.8'`; y el código en
+  `/root/mesa` (`git fetch --depth 1 https://github.com/lfdevs/mesa-for-android-container.git <commit>`).
+- Trampa: con solo Turnip y `freedreno-kmds=kgsl`, Meson decide que no hay DRM, la plataforma DRI queda en `none` y el
+  WSI de X11 pierde DRI3: Zink a pantalla completa daba **22 FPS**. Se evita con `freedreno-kmds=kgsl,msm` (en el
+  teléfono no hay `/dev/dri` y Turnip usa KGSL). Señal rápida: `strings libvulkan_freedreno.so | grep -c xshmfence`
+  da 13 en un binario bueno y 0 en el malo.
+- Resultado, glmark2 `build` por Zink (el segundo en correr baja por calor):
+
+  | | propio (1º) | lfdevs (2º) |
+  |---|---|---|
+  | sin pantalla, 3088×1440 | 429 FPS | 347 FPS |
+  | pantalla completa | 294 FPS | 259 FPS |
+
 ## Siguiente: llevarlo al servidor X y a Mesa
 
 - **Servidor X:** crear los pixmaps de las ventanas que se presentan como `AHardwareBuffer` y entregar su dma-buf por
