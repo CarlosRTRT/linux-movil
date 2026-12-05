@@ -202,8 +202,24 @@ GPU termine de dibujarlo. KGSL no tiene sincronización implícita, y el WSI de 
 - **Arreglo:** nuestro Turnip espera a la GPU en todos los modos (parche `mesa-ubuntu-movil.patch`; la espera va en el
   hilo de la cola de presentación). Con `immediate`: cero parpadeo en XFCE y GNOME (solo uno o dos al arrancar una
   app), mismos FPS, y 30/30 ciclos de estrés en GNOME, yendo a la pantalla de inicio de Android a mitad.
-- Release `turnip-propio-r2`; la app lo descarga (marca `.turnip-2-done`) y `start.sh` lo usa por defecto con
-  `VK_DRIVER_FILES` en GPUs Adreno. OpenGL nativo (freedreno, no Zink) no pasa por aquí: falta comprobarlo.
+- Release `turnip-propio-r2`; la app lo descarga (marca `.turnip-2-done`), pero **no se usa por defecto** (#30):
+  en uso real (Archivos + Firefox con YouTube) GNOME se congeló.
+
+**Congelamientos de GNOME (abiertos).** Síntoma: la imagen se queda quieta y el audio del video sigue; gnome-shell
+espera eventos y sus hilos `WSI swapchain` (Vulkan/Zink) quedan en futex. Lo visto en S23 con YouTube en Firefox:
+
+| driver | FORCE_FLIP | resultado |
+|---|---|---|
+| lfdevs | sí | se congela (con y sin flip asíncrono) |
+| lfdevs | no | no se congeló (como la 0.1.8) |
+| r2 (espera a la GPU) | sí / no | se congela |
+| r2 con espera limitada a 100 ms | no | se congela, y la espera nunca llegó al límite |
+
+- `FORCE_FLIP` va apagado en GNOME (#31); XFCE y Kali lo conservan (ahí el video va bien).
+- gnome-shell con OpenGL nativo (kgsl) en vez de Zink: no carga Vulkan, pero las ventanas salen invisibles (kgsl no
+  lee los dmabuf del servidor), como en noviembre.
+- Siguiente: pila con símbolos de los hilos colgados (gdb no desenrolla con el traductor: cargar a mano cada biblioteca
+  según `/proc/<pid>/maps`) para dejar de adivinar.
 
 Prueba a ojo en el teléfono: `bash ~/prueba-parpadeo.sh immediate propio` (copiar `build-support/presentacion/prueba-parpadeo.sh`; Vulkan a pantalla completa, OpenGL a
 pantalla completa, Vulkan en ventana).
