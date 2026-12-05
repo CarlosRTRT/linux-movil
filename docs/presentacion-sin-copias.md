@@ -114,7 +114,7 @@ Pendiente antes de activarlo por defecto:
   de forma permanente para la CPU); vigilar que no salgan datos viejos de la caché.
 - Sincronización: el servidor muestra el cuadro sin esperar explícitamente a la GPU; en las pruebas no se vio nada
   raro, pero no está garantizado.
-- Llevar el Turnip propio a la app (hoy solo existe en `/opt/mesa-propio` de este teléfono).
+- ~~Llevar el Turnip propio a la app~~: hecho en la tanda 4 (ver abajo).
 
 ## Tanda 3: el flip de verdad (perfilando el servidor)
 
@@ -169,7 +169,14 @@ caché de gralloc) cuesta más que sincronizar el dma-buf de antes.
 Siguiente:
 - Lectura por CPU de los `AHardwareBuffer`: con ventanas compuestas cuesta más que el dma-heap de antes.
 - Sincronización (el servidor no espera a la GPU) y posibles cortes (tearing) con el flip asíncrono: probar a mano.
-- Llevar el Turnip propio a la app.
+
+**Turnip propio en la app (tanda 4):** publicado como release `turnip-propio-r1` del repo (driver, JSON y drirc de
+`/opt/mesa-propio`, 3,6 MB). La app lo descarga (con sha256) al preparar la GPU, también en instalaciones ya hechas
+(`turnip-setup.sh`, marca `/root/.turnip-1-done`). Sigue sin usarse por defecto; para probarlo:
+`/root/.sesion-env` con `export VK_DRIVER_FILES=/opt/mesa-propio/share/vulkan/icd.d/freedreno_icd.aarch64.json
+MESA_VK_WSI_SERVER_PIXMAPS=1`, y `/root/.x11-env` con `TERMUX_X11_AHB_PIXMAPS=1` y `TERMUX_X11_ASYNC_FLIP=1`. Para
+una versión nueva: compilar con `compila-turnip.sh`, empaquetar esos archivos, nuevo release `turnip-propio-rN` y
+cambiar URL y sha256 en `turnip-setup.sh` y el número de la marca (ahí y en `Desktop.kt`).
 
 ## Plan original: llevarlo al servidor X y a Mesa
 
