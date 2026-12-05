@@ -205,8 +205,9 @@ GPU termine de dibujarlo. KGSL no tiene sincronización implícita, y el WSI de 
 - Release `turnip-propio-r2`; la app lo descarga (marca `.turnip-2-done`), pero **no se usa por defecto** (#30):
   en uso real (Archivos + Firefox con YouTube) GNOME se congeló.
 
-**Congelamientos de GNOME (abiertos).** Síntoma: la imagen se queda quieta y el audio del video sigue; gnome-shell
-espera eventos y sus hilos `WSI swapchain` (Vulkan/Zink) quedan en futex. Lo visto en S23 con YouTube en Firefox:
+**Congelamientos de GNOME (resuelto en la tanda 7, abajo).** Síntoma: la imagen se queda quieta y el audio del video
+sigue; gnome-shell espera eventos y sus hilos `WSI swapchain` (Vulkan/Zink) quedan en futex. Lo visto en S23 con
+YouTube en Firefox, cuando aún se adivinaba:
 
 | driver | FORCE_FLIP | resultado |
 |---|---|---|
@@ -215,11 +216,34 @@ espera eventos y sus hilos `WSI swapchain` (Vulkan/Zink) quedan en futex. Lo vis
 | r2 (espera a la GPU) | sí / no | se congela |
 | r2 con espera limitada a 100 ms | no | se congela, y la espera nunca llegó al límite |
 
-- `FORCE_FLIP` va apagado en GNOME (#31); XFCE y Kali lo conservan (ahí el video va bien).
 - gnome-shell con OpenGL nativo (kgsl) en vez de Zink: no carga Vulkan, pero las ventanas salen invisibles (kgsl no
   lee los dmabuf del servidor), como en noviembre.
-- Siguiente: pila con símbolos de los hilos colgados (gdb no desenrolla con el traductor: cargar a mano cada biblioteca
-  según `/proc/<pid>/maps`) para dejar de adivinar.
+
+## Tanda 7: la causa del congelamiento de GNOME
+
+**Cómo se vio.** gdb no sirve: el kernel del S23 no deja leer la memoria de otro proceso (`/proc/<pid>/mem` da EIO,
+y `PTRACE_PEEKDATA` tampoco). Dos herramientas sin depurador:
+
+- `/proc/<pid>/task/<tid>/syscall`: en qué llamada está bloqueado cada hilo y con qué argumentos. Congelado, el hilo
+  principal de gnome-shell está en `ppoll` con **1** descriptor y sin límite de tiempo (lo normal: 12, el bucle de GLib).
+- `build-support/depuracion/pila.c`: con `LD_PRELOAD`, `kill -USR2 <pid>` hace que cada hilo escriba su pila
+  (`backtrace` de glibc, desde dentro del proceso) en `/tmp/pila-<pid>.txt`.
+
+**La pila congelada:** `cogl_onscreen_swap_buffers_with_damage` → `kopperGetSyncValues` (Zink) →
+`xcb_wait_for_special_event` → `poll`, para siempre. En cada cuadro mutter pide el contador de vblank
+(`GLX_OML_sync_control`). Zink manda `PresentNotifyMSC` y acepta solo el evento cuyo `full_sequence` coincida con
+el de esa petición. Pero el servidor X marca el evento con la última petición que procesó de esa conexión. Si el
+hilo de presentación de Vulkan (misma conexión) mandó otra antes, no coincide: Zink descarta su propio evento y
+espera otro que nunca llega. Por eso todo lo que cambiaba el ritmo (flip, espera a la GPU, mailbox) lo hacía más o
+menos frecuente. El cargador DRI3 (OpenGL nativo) hace lo mismo bien: compara un serial propio. Sigue igual en
+Mesa main (2026-12).
+
+**Arreglo:** `gpu-select.so` le oculta a gnome-shell `GLX_OML_sync_control` y `GLX_SGI_video_sync`
+(`glx_extension_override`); mutter usa entonces su propio reloj y nunca entra en esa espera. Las apps las conservan.
+Con eso vuelve `FORCE_FLIP` a GNOME. S23, Big Buck Bunny en Firefox: con FORCE_FLIP se congelaba en ~1 min; con el
+arreglo, 8 min seguidos sin congelarse (dos veces, la segunda con el APK y la configuración por defecto).
+
+Pendiente: mandar a Mesa el arreglo de verdad (serial en `kopperGetSyncValues`).
 
 Prueba a ojo en el teléfono: `bash ~/prueba-parpadeo.sh immediate propio` (copiar `build-support/presentacion/prueba-parpadeo.sh`; Vulkan a pantalla completa, OpenGL a
 pantalla completa, Vulkan en ventana).
