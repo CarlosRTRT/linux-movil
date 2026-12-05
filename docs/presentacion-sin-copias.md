@@ -151,8 +151,22 @@ dentro de GNOME: 216 (copia) / 197 (sin copias; leer un AHardwareBuffer con la C
 Para la sesión entera hay un gancho de pruebas: `/root/.sesion-env` (líneas `export NOMBRE=valor`) se carga en la
 sesión del modo rápido, igual que `/root/.x11-env` para el servidor.
 
+**Tanda 4, por qué GNOME copiaba:** mutter 46 solo deja pasar directa (sin redirigir) una ventana a pantalla
+completa si su superficie es opaca. Con marco, la superficie es la del marco de `mutter-x11-frames`, de 32 bits
+(con alfa), y no cuenta como opaca. glmark2 pide marco; los juegos (SDL, Wine) y la mayoría de apps a pantalla
+completa lo quitan con `_MOTIF_WM_HINTS`. Quitándoselo a glmark2 (`xprop -id <ventana> -f _MOTIF_WM_HINTS 32c -set
+_MOTIF_WM_HINTS "2, 0, 0, 0, 0"`), mutter la deja directa a los ~100 cuadros (`does_full_damage`):
+
+| GNOME, glmark2 a pantalla completa | con marco | sin marco |
+|---|---|---|
+| copia | 216 | 518 |
+| sin copias | 197 | **613** |
+
+Con ventanas que sí se componen (con marco, o no a pantalla completa) el modo sin copias es ~9 % más lento: el
+servidor copia el cuadro con la CPU a la ventana redirigida, y bloquear un `AHardwareBuffer` para leerlo (limpieza de
+caché de gralloc) cuesta más que sincronizar el dma-buf de antes.
+
 Siguiente:
-- GNOME: averiguar por qué mutter no deja de redirigir las ventanas a pantalla completa (o abaratar esa copia).
 - Lectura por CPU de los `AHardwareBuffer`: con ventanas compuestas cuesta más que el dma-heap de antes.
 - Sincronización (el servidor no espera a la GPU) y posibles cortes (tearing) con el flip asíncrono: probar a mano.
 - Llevar el Turnip propio a la app.
