@@ -1,5 +1,5 @@
 diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
-index 166a88a..c69e915 100644
+index 166a88a..f4e7e6e 100644
 --- a/src/vulkan/wsi/wsi_common_x11.c
 +++ b/src/vulkan/wsi/wsi_common_x11.c
 @@ -1300,6 +1300,8 @@ struct x11_swapchain {
@@ -11,7 +11,27 @@ index 166a88a..c69e915 100644
     bool                                         has_mit_shm;
     bool                                         has_async_may_tear;
     bool                                         msc_estimate_is_stable;
-@@ -2688,6 +2690,113 @@ alloc_shm(struct wsi_image *imagew, unsigned size)
+@@ -2060,14 +2062,11 @@ x11_needs_wait_for_fences(const struct wsi_device *wsi_device,
+       return false;
+    }
+ 
+-   switch (present_mode) {
+-      case VK_PRESENT_MODE_MAILBOX_KHR:
+-         return true;
+-      case VK_PRESENT_MODE_IMMEDIATE_KHR:
+-         return wsi_conn->is_xwayland;
+-      default:
+-         return false;
+-   }
++   /* Ubuntu Móvil: con KGSL no hay sincronización implícita, así que el servidor X (termux-x11) leería el cuadro a
++    * medio dibujar (parpadeo al copiar, líneas al hacer flip). Esperamos a la GPU en todos los modos; la espera es en
++    * el hilo de la cola de presentación, no en el de la app. Original: solo en MAILBOX. */
++   (void)present_mode;
++   return true;
+ }
+ 
+ static bool
+@@ -2688,6 +2687,113 @@ alloc_shm(struct wsi_image *imagew, unsigned size)
  #endif
  }
  
@@ -125,7 +145,7 @@ index 166a88a..c69e915 100644
  static VkResult
  x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
                 const VkSwapchainCreateInfoKHR *pCreateInfo,
-@@ -2696,6 +2805,11 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+@@ -2696,6 +2802,11 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
  {
     VkResult result;
  
@@ -137,7 +157,7 @@ index 166a88a..c69e915 100644
     result = wsi_create_image(&chain->base, &chain->base.image_info,
                               &image->base);
     if (result != VK_SUCCESS)
-@@ -2731,6 +2845,8 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+@@ -2731,6 +2842,8 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
        xcb_discard_reply(chain->conn, cookie.sequence);
        goto out_fence;
     }
@@ -146,7 +166,7 @@ index 166a88a..c69e915 100644
     image->pixmap = xcb_generate_id(chain->conn);
  
     if (image->base.drm_modifier != DRM_FORMAT_MOD_INVALID) {
-@@ -3529,6 +3645,15 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+@@ -3529,6 +3642,15 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
     chain->status = VK_SUCCESS;
     chain->has_dri3_modifiers = wsi_conn->has_dri3_modifiers &&
                                  use_modifiers(wsi_device);

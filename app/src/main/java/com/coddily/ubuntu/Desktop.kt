@@ -125,11 +125,11 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/gpu-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo preparar la GPU (código $c): se dibujará con la CPU")
         }
-        if (gpu && File(root, "root/.gpu-done").exists() && !File(root, "root/.turnip-1-done").exists()) {
+        if (gpu && File(root, "root/.gpu-done").exists() && !File(root, "root/.turnip-2-done").exists()) {
             set(Phase.Installing, "Preparando la GPU…") // también llega a instalaciones ya hechas
             copyAsset("turnip-setup.sh", root)
             val c = proot.shell(root, "bash /root/turnip-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
-            if (c != 0) AppLog.add(">> No se pudo descargar el driver experimental (código $c): se reintentará en el próximo arranque")
+            if (c != 0) AppLog.add(">> No se pudo descargar el driver de la GPU (código $c): se reintentará en el próximo arranque")
         }
         if (!File(root, "root/.extras-2-done").exists()) { // también llega a instalaciones ya hechas
             set(Phase.Installing, "Instalando Firefox y el idioma…")

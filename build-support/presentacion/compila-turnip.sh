@@ -10,8 +10,9 @@
 # lfdevs no lo nota porque compila también los drivers de OpenGL. En el teléfono Turnip no encuentra /dev/dri y usa KGSL.
 set -e
 cd /root/mesa
-# Nuestro parche (cuadros sin copias: MESA_VK_WSI_SERVER_PIXMAPS=1), copiado del repo a /root; se aplica si aún no lo está
-P=/root/mesa-pixmaps-servidor.patch
+# Nuestro parche, copiado del repo a /root (se aplica si aún no lo está): esperar a la GPU antes de presentar (KGSL no
+# tiene sincronización implícita: parpadeo y líneas) y cuadros sin copias (MESA_VK_WSI_SERVER_PIXMAPS=1, experimental)
+P=/root/mesa-ubuntu-movil.patch
 [ ! -f $P ] || git apply --reverse --check $P 2>/dev/null || git apply $P
 [ -d build ] || /opt/meson/bin/meson setup build \
   --prefix=/opt/mesa-propio --buildtype=release -Db_ndebug=true \
