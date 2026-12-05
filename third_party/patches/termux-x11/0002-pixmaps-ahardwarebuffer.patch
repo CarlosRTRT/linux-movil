@@ -1,8 +1,43 @@
 diff --git a/lorie/src/main/cpp/lorie/InitOutput.c b/lorie/src/main/cpp/lorie/InitOutput.c
-index 9922c05..58ce479 100644
+index 9922c05..54182c0 100644
 --- a/lorie/src/main/cpp/lorie/InitOutput.c
 +++ b/lorie/src/main/cpp/lorie/InitOutput.c
-@@ -1186,14 +1186,21 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
+@@ -642,6 +642,10 @@ static Bool lorieCloseScreen(ScreenPtr pScreen) {
+     return pScreen->CloseScreen(pScreen);
+ }
+ 
++static bool lorieIsGpuAhb(LoriePixmapPriv *priv) {
++    return priv && priv->exported && priv->buffer && LorieBuffer_description(priv->buffer)->type == LORIEBUFFER_AHARDWAREBUFFER;
++}
++
+ void lorieSetWindowPixmap(WindowPtr pWindow, PixmapPtr newPixmap) {
+     bool isRoot = pWindow == pScreenPtr->root;
+     PixmapPtr oldPixmap = isRoot ? pScreenPtr->GetWindowPixmap(pWindow) : NULL;
+@@ -655,7 +659,10 @@ void lorieSetWindowPixmap(WindowPtr pWindow, PixmapPtr newPixmap) {
+             old->locked = NULL;
+             old->wasLocked = false;
+         }
+-        if (new && new->buffer && !new->locked) {
++        // Los AHardwareBuffer que dibuja la GPU (exportados por DRI3) no se dejan bloqueados para la CPU: cada
++        // bloqueo/desbloqueo limpia la caché del búfer entero (17 MB a 3088x1440) y en cada flip costaba un núcleo.
++        // Si la CPU necesita leerlo, loriePrepareAccess lo bloquea solo durante ese acceso.
++        if (new && new->buffer && !new->locked && !lorieIsGpuAhb(new)) {
+             LorieBuffer_lock(new->buffer, &new->locked);
+             new->wasLocked = false;
+         }
+@@ -821,7 +828,10 @@ static Bool lorieScreenInit(ScreenPtr pScreen, unused int argc, unused char **ar
+           || !lorieRandRInit(pScreen)
+           || !miPointerInitialize(pScreen, &loriePointerSpriteFuncs, &loriePointerCursorFuncs, TRUE)
+           || !fbCreateDefColormap(pScreen)
+-          || !present_screen_init(pScreen, &loriePresentInfo))
++          // Ubuntu Móvil, experimento (TERMUX_X11_ASYNC_FLIP=1): Vulkan en modo "immediate" (el que usamos) pide
++          // presentaciones asíncronas, y sin esta capacidad Present nunca hace flip: copia cada cuadro con la CPU.
++          || !((loriePresentInfo.capabilities = getenv("TERMUX_X11_ASYNC_FLIP") && !strcmp(getenv("TERMUX_X11_ASYNC_FLIP"), "1")
++                ? PresentCapabilityAsync : PresentCapabilityNone), present_screen_init(pScreen, &loriePresentInfo)))
+         return FALSE;
+ 
+     pvfb->CloseScreen = pScreen->CloseScreen;
+@@ -1186,14 +1196,25 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
  // para usarla como textura. Sin esto les llegaba vacía. El pixmap pasa a memoria dma-heap que Mesa importa.
  static int lorieFdsFromPixmap(__unused ScreenPtr screen, PixmapPtr pixmap, int *fds, uint32_t *strides,
                                uint32_t *offsets, uint64_t *modifier) {
@@ -18,6 +53,10 @@ index 9922c05..58ce479 100644
      if (!buffer || (fds[0] = LorieBuffer_exportFd(buffer, &strides[0], &offsets[0])) < 0)
          return 0;
      priv->exported = !priv->imported;
++    if (lorieIsGpuAhb(priv) && priv->locked) { // lo dejó bloqueado la conversión; ver lorieSetWindowPixmap
++        LorieBuffer_unlock(priv->buffer);
++        priv->locked = NULL;
++    }
      *modifier = DRM_FORMAT_MOD_LINEAR;
      if (lorieServerDebugEnabled)
 -        log(INFO, "DRI3: exported pixmap %ux%u stride %u", pixmap->drawable.width, pixmap->drawable.height, strides[0]);
