@@ -34,7 +34,7 @@ object X11 {
     }
 
     /** Arranca el servidor X :0. Su socket aparece en el /tmp de Ubuntu. */
-    fun start(ctx: Context, rootfs: File, log: File): Process {
+    fun start(ctx: Context, rootfs: File, log: File, flip: Boolean = true): Process {
         File(rootfs, "tmp/.X11-unix/X0").delete()
         // Sin -legacy-drawing: ese modo sube la pantalla entera en cada cuadro y parpadeaba.
         // Sin MIT-SHM: la memoria compartida que crean las apps dentro de proot no la puede leer el
@@ -50,7 +50,9 @@ object X11 {
             // Mostrar directamente los búferes a pantalla completa que entrega Mesa (GNOME, juegos) en vez de copiarlos
             // primero a la pantalla raíz. termux-x11 lo desactiva con Turnip ("no funciona bien"): era la compresión
             // UBWC, que ya va desactivada. S23, glmark2 a pantalla completa: 212 -> 268 FPS.
-            put("TERMUX_X11_FORCE_FLIP", "1")
+            // En GNOME no: mutter presenta la pantalla entera con flip en cada cuadro y, con carga (un video), alguna
+            // confirmación se pierde y deja de pintar para siempre (la app sigue: se oye el audio). Sin causa encontrada aún.
+            if (flip) put("TERMUX_X11_FORCE_FLIP", "1")
             // Flip también cuando la app no espera al refresco (Vulkan en modo immediate, que usamos para que GNOME no se
             // congele): sin esto Present copiaba cada cuadro con la CPU. XFCE, glmark2 a pantalla completa: 277 -> 720 FPS
             // y el servidor X de un núcleo al 100 % a ~14 %. Ver docs/presentacion-sin-copias.md (tanda 3).
