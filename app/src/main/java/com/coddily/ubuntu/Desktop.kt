@@ -149,7 +149,7 @@ class DesktopService : Service() {
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)
         // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
-        Desktop.x11 = runCatching { X11.start(this, root, File(filesDir, "x11.log"), flip = flavor != Flavor.Gnome); X11.awaitReady(root) }
+        Desktop.x11 = runCatching { X11.start(this, root, File(filesDir, "x11.log")); X11.awaitReady(root) }
             .onFailure { AppLog.add("ERROR X11: $it") }.getOrDefault(false)
         AppLog.add(if (Desktop.x11) ">> Servidor X integrado listo" else ">> Servidor X no arrancó: modo compatible (VNC)")
         Desktop.password = (1..8).map { "abcdefghjkmnpqrstuvwxyz23456789".random(SecureRandom().asKotlinRandom()) }.joinToString("")
