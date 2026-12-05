@@ -10,6 +10,9 @@
 # lfdevs no lo nota porque compila también los drivers de OpenGL. En el teléfono Turnip no encuentra /dev/dri y usa KGSL.
 set -e
 cd /root/mesa
+# Nuestro parche (cuadros sin copias: MESA_VK_WSI_SERVER_PIXMAPS=1), copiado del repo a /root; se aplica si aún no lo está
+P=/root/mesa-pixmaps-servidor.patch
+[ ! -f $P ] || git apply --reverse --check $P 2>/dev/null || git apply $P
 [ -d build ] || /opt/meson/bin/meson setup build \
   --prefix=/opt/mesa-propio --buildtype=release -Db_ndebug=true \
   -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl,msm -Dgallium-drivers= -Dplatforms=x11 \

@@ -77,7 +77,46 @@ Para cambiar cómo presenta Mesa hay que compilarlo. Basta con Turnip (el driver
   | sin pantalla, 3088×1440 | 429 FPS | 347 FPS |
   | pantalla completa | 294 FPS | 259 FPS |
 
-## Siguiente: llevarlo al servidor X y a Mesa
+## Cuadros sin copias (tanda 2, funciona; experimental)
+
+El servidor reserva la memoria de cada imagen de la cadena como `AHardwareBuffer` y Mesa dibuja directamente en ella.
+Al presentar a pantalla completa, el *flip* entrega ese `AHardwareBuffer` a la Activity, que lo muestra como textura
+(EGLImage) sin subir nada: ni la CPU del servidor ni `glTexSubImage2D` tocan el cuadro.
+
+- **Servidor** (`third_party/patches/termux-x11/0002-pixmaps-ahardwarebuffer.patch`): con
+  `TERMUX_X11_AHB_PIXMAPS=1`, `fds_from_pixmap` convierte el pixmap en `AHardwareBuffer` y entrega su dma-buf (la
+  misma técnica que la prueba de concepto: `AHardwareBuffer_sendHandleToUnixSocket` a un `socketpair`, primer fd).
+- **Mesa** (`build-support/presentacion/mesa-pixmaps-servidor.patch`, lo aplica `compila-turnip.sh`): con
+  `MESA_VK_WSI_SERVER_PIXMAPS=1`, el WSI de X11 no reserva sus imágenes: pide un pixmap al servidor
+  (`CreatePixmap` + `DRI3BuffersFromPixmap`), lo importa como `VkImage` lineal con el *stride* del servidor y lo
+  presenta tal cual (sin `PixmapFromBuffers`). Solo lineal; si algo falla lo dice por stderr.
+- Trampa: `image_info.image_type` no sirve para saber si la cadena es DRM, porque `wsi_configure_image()` pone la
+  estructura a cero después de fijarlo (siempre vale 0, CPU).
+- Para probarlo: `TERMUX_X11_AHB_PIXMAPS=1` en `/root/.x11-env` (reiniciar la sesión) y la app con
+  `VK_DRIVER_FILES=…/mesa-propio/…json MESA_VK_WSI_SERVER_PIXMAPS=1`. Con `/root/.x11-debug`, el registro del
+  servidor muestra `DRI3: exported pixmap 3088x1440 stride 12544 type 3` (3 = AHardwareBuffer).
+
+Resultado (S23, XFCE, glmark2 `build` por Zink a pantalla completa, 3088×1440, misma sesión y driver):
+
+| | FPS | hilo principal del servidor X | hilo que dibuja la pantalla |
+|---|---|---|---|
+| copia (lo de hoy) | 275–277 | 100 % | ~4 % |
+| **sin copias** | **401** | 100 % | ~10 % |
+
+**+45 %**, cerca del límite de la GPU sola (~430–450 sin presentar), y la imagen sale correcta. El hilo principal del
+servidor X (`Thread-2`) va al 100 % en los dos modos: ahora es lo que limita. Para ver en qué gasta hace falta
+`simpleperf`, que pide `setprop security.perf_harden 0`.
+
+Pendiente antes de activarlo por defecto:
+- GNOME: comprobar qué usa mutter para presentar (si va por Zink/Vulkan se beneficia; si va por OpenGL freedreno,
+  habría que hacer lo mismo en `loader_dri3_helper`).
+- Ventanas que no ocupan toda la pantalla: el servidor las copia con la CPU leyendo el `AHardwareBuffer` (bloqueado
+  de forma permanente para la CPU); vigilar que no salgan datos viejos de la caché.
+- Sincronización: el servidor muestra el cuadro sin esperar explícitamente a la GPU; en las pruebas no se vio nada
+  raro, pero no está garantizado.
+- Llevar el Turnip propio a la app (hoy solo existe en `/opt/mesa-propio` de este teléfono).
+
+## Plan original: llevarlo al servidor X y a Mesa
 
 - **Servidor X:** crear los pixmaps de las ventanas que se presentan como `AHardwareBuffer` y entregar su dma-buf por
   DRI3 (`fds_from_pixmap`, que nuestro parche ya implementa con memoria de `dma_heap`). Al presentar, el *flip* de un
