@@ -116,6 +116,47 @@ Pendiente antes de activarlo por defecto:
   raro, pero no está garantizado.
 - Llevar el Turnip propio a la app (hoy solo existe en `/opt/mesa-propio` de este teléfono).
 
+## Tanda 3: el flip de verdad (perfilando el servidor)
+
+Con `simpleperf` (`adb shell setprop security.perf_harden 0`, y `simpleperf record --app com.coddily.ubuntu -t <hilo>`
+desde `adb shell`, no desde `run-as`) el hilo principal del servidor (`Thread-2`) resultó estar copiando cada cuadro
+con la CPU (`present_execute_copy` → `pixman_composite_src_8888_8888`, 80–95 %): **el flip no ocurría**. Tres causas:
+
+1. **picom** (instalado a mano en este teléfono para probar compositores; arranca por `/etc/xdg/autostart`): redirige
+   todas las ventanas, también las de pantalla completa, y vuelve a componer con XRender. Sin `unredir-if-possible`
+   no hay flip posible. La app no lo instala: los usuarios de XFCE no lo tienen.
+2. **Present asíncrono**: en modo `immediate` (el que usamos para que GNOME no se congele) Vulkan pide presentaciones
+   asíncronas, y Present solo hace flip asíncrono si el servidor anuncia `PresentCapabilityAsync`. termux-x11 no lo
+   anuncia → siempre copiaba. Ahora, con `TERMUX_X11_ASYNC_FLIP=1`, sí (parche `0002`).
+3. **Bloqueo de CPU en cada flip**: al cambiar el pixmap raíz el servidor desbloqueaba el anterior y bloqueaba el
+   nuevo para la CPU; con un `AHardwareBuffer` accesible por CPU, gralloc limpia la caché del búfer entero
+   (`DmaManager::CleanBuffer`, 17 MB) en cada bloqueo: 98 % del hilo. Ahora los `AHardwareBuffer` exportados no
+   quedan bloqueados; si la CPU los lee, `loriePrepareAccess` los bloquea solo durante ese acceso (y así además
+   la caché queda sincronizada para las ventanas que no ocupan toda la pantalla).
+
+Resultado, XFCE sin picom, glmark2 `build` por Zink a pantalla completa 3088×1440:
+
+| | FPS | servidor X |
+|---|---|---|
+| punto de partida (copia, sin flip) | 277 | 100 % de un núcleo |
+| copia + flip asíncrono | 720 | ~14 % (hilo que dibuja: sube el cuadro a 120 Hz) |
+| **sin copias + flip asíncrono** | **776** | ~7 % hilo principal, ~14 % hilo que dibuja |
+
+**GNOME:** gnome-shell (mutter) dibuja con Zink sobre Turnip, así que con nuestro Turnip y
+`MESA_VK_WSI_SERVER_PIXMAPS=1` sus propios cuadros ya van sin copias (24 pixmaps 3088×1440 de tipo AHardwareBuffer),
+y el escritorio se ve bien. Pero mutter **no deja de redirigir** las ventanas a pantalla completa (ni con
+`_NET_WM_BYPASS_COMPOSITOR=1`): Present las copia con la CPU a la ventana redirigida y luego mutter compone. glmark2
+dentro de GNOME: 216 (copia) / 197 (sin copias; leer un AHardwareBuffer con la CPU cuesta la limpieza de caché).
+
+Para la sesión entera hay un gancho de pruebas: `/root/.sesion-env` (líneas `export NOMBRE=valor`) se carga en la
+sesión del modo rápido, igual que `/root/.x11-env` para el servidor.
+
+Siguiente:
+- GNOME: averiguar por qué mutter no deja de redirigir las ventanas a pantalla completa (o abaratar esa copia).
+- Lectura por CPU de los `AHardwareBuffer`: con ventanas compuestas cuesta más que el dma-heap de antes.
+- Sincronización (el servidor no espera a la GPU) y posibles cortes (tearing) con el flip asíncrono: probar a mano.
+- Llevar el Turnip propio a la app.
+
 ## Plan original: llevarlo al servidor X y a Mesa
 
 - **Servidor X:** crear los pixmaps de las ventanas que se presentan como `AHardwareBuffer` y entregar su dma-buf por

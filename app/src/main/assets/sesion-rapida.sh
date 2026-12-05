@@ -1,6 +1,8 @@
 # Ubuntu Móvil: sesión del modo rápido (sin PRoot, con el traductor). La lanza la app después de que start.sh, con
 # PRoot, haya preparado el sistema y guardado las variables de la sesión en /tmp/sesion-rapida.env.
 . /tmp/sesion-rapida.env
+# Pruebas: variables extra para toda la sesión (export NOMBRE=valor), sin recompilar
+[ -f /root/.sesion-env ] && . /root/.sesion-env
 export HOME=/home/usuario USER=usuario LOGNAME=usuario
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 cd "$HOME"
