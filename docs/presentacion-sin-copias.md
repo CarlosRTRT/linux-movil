@@ -178,6 +178,18 @@ MESA_VK_WSI_SERVER_PIXMAPS=1`, y `/root/.x11-env` con `TERMUX_X11_AHB_PIXMAPS=1`
 una versión nueva: compilar con `compila-turnip.sh`, empaquetar esos archivos, nuevo release `turnip-propio-rN` y
 cambiar URL y sha256 en `turnip-setup.sh` y el número de la marca (ahí y en `Desktop.kt`).
 
+**Flip asíncrono activado por defecto (tanda 5).** Es casi toda la ganancia (720 de 776) y no necesita nuestro Turnip:
+solo el servidor. Con el Mesa normal de lfdevs, S23, glmark2 `build`:
+
+| | antes | ahora |
+|---|---|---|
+| XFCE, Vulkan (Zink) a pantalla completa | 352 | 698 |
+| XFCE, OpenGL (freedreno) a pantalla completa, `vblank_mode=0` | 340 | 842 |
+| XFCE, en ventana | 2056 | 2254 (igual) |
+| GNOME (ventanas con marco: se siguen componiendo) | 216 | 213 (igual) |
+
+Para desactivarlo: `TERMUX_X11_ASYNC_FLIP=0` en `/root/.x11-env`.
+
 ## Plan original: llevarlo al servidor X y a Mesa
 
 - **Servidor X:** crear los pixmaps de las ventanas que se presentan como `AHardwareBuffer` y entregar su dma-buf por

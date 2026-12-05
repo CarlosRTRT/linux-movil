@@ -51,6 +51,10 @@ object X11 {
             // primero a la pantalla raíz. termux-x11 lo desactiva con Turnip ("no funciona bien"): era la compresión
             // UBWC, que ya va desactivada. S23, glmark2 a pantalla completa: 212 -> 268 FPS.
             put("TERMUX_X11_FORCE_FLIP", "1")
+            // Flip también cuando la app no espera al refresco (Vulkan en modo immediate, que usamos para que GNOME no se
+            // congele): sin esto Present copiaba cada cuadro con la CPU. XFCE, glmark2 a pantalla completa: 277 -> 720 FPS
+            // y el servidor X de un núcleo al 100 % a ~14 %. Ver docs/presentacion-sin-copias.md (tanda 3).
+            put("TERMUX_X11_ASYNC_FLIP", "1")
             // Pruebas: variables extra para el servidor X (una por línea, NOMBRE=valor), sin recompilar
             File(rootfs, "root/.x11-env").takeIf { it.exists() }?.readLines()?.forEach { l ->
                 l.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { put(it[0].trim(), it[1].trim()) }
