@@ -86,7 +86,7 @@ Al presentar a pantalla completa, el *flip* entrega ese `AHardwareBuffer` a la A
 - **Servidor** (`third_party/patches/termux-x11/0002-pixmaps-ahardwarebuffer.patch`): con
   `TERMUX_X11_AHB_PIXMAPS=1`, `fds_from_pixmap` convierte el pixmap en `AHardwareBuffer` y entrega su dma-buf (la
   misma técnica que la prueba de concepto: `AHardwareBuffer_sendHandleToUnixSocket` a un `socketpair`, primer fd).
-- **Mesa** (`build-support/presentacion/mesa-pixmaps-servidor.patch`, lo aplica `compila-turnip.sh`): con
+- **Mesa** (`build-support/presentacion/mesa-ubuntu-movil.patch`, lo aplica `compila-turnip.sh`): con
   `MESA_VK_WSI_SERVER_PIXMAPS=1`, el WSI de X11 no reserva sus imágenes: pide un pixmap al servidor
   (`CreatePixmap` + `DRI3BuffersFromPixmap`), lo importa como `VkImage` lineal con el *stride* del servidor y lo
   presenta tal cual (sin `PixmapFromBuffers`). Solo lineal; si algo falla lo dice por stderr.
@@ -189,6 +189,24 @@ solo el servidor. Con el Mesa normal de lfdevs, S23, glmark2 `build`:
 | GNOME (ventanas con marco: se siguen componiendo) | 216 | 213 (igual) |
 
 Para desactivarlo: `TERMUX_X11_ASYNC_FLIP=0` en `/root/.x11-env`.
+
+**Parpadeo y líneas (tanda 6).** Mirando glmark2 a ojo: parpadeo en ventanas (ya pasaba antes, con o sin flip) y
+líneas horizontales a pantalla completa con el flip asíncrono. Causa: el servidor X recibe el cuadro antes de que la
+GPU termine de dibujarlo. KGSL no tiene sincronización implícita, y el WSI de X11 de Mesa solo espera a la GPU en modo
+`mailbox` (`x11_needs_wait_for_fences`), no en el `immediate` que usamos.
+
+- `MESA_VK_WSI_PRESENT_MODE=mailbox` lo arregla a ojo, pero GNOME se congela para siempre en la prueba de estrés
+  (ventanas abiertas y cerradas, vista de actividades) a los 13–21 ciclos. No es el refresco de Android: un reloj de
+  respaldo en el servidor nunca llegó a actuar. No se averiguó dónde se cuelga (gdb no desenrolla la pila con el
+  traductor).
+- **Arreglo:** nuestro Turnip espera a la GPU en todos los modos (parche `mesa-ubuntu-movil.patch`; la espera va en el
+  hilo de la cola de presentación). Con `immediate`: cero parpadeo en XFCE y GNOME (solo uno o dos al arrancar una
+  app), mismos FPS, y 30/30 ciclos de estrés en GNOME, yendo a la pantalla de inicio de Android a mitad.
+- Release `turnip-propio-r2`; la app lo descarga (marca `.turnip-2-done`) y `start.sh` lo usa por defecto con
+  `VK_DRIVER_FILES` en GPUs Adreno. OpenGL nativo (freedreno, no Zink) no pasa por aquí: falta comprobarlo.
+
+Prueba a ojo en el teléfono: `bash ~/prueba-parpadeo.sh immediate propio` (copiar `build-support/presentacion/prueba-parpadeo.sh`; Vulkan a pantalla completa, OpenGL a
+pantalla completa, Vulkan en ventana).
 
 ## Plan original: llevarlo al servidor X y a Mesa
 
