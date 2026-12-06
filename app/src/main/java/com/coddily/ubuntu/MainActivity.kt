@@ -81,10 +81,38 @@ object AppLog {
             appendLine("Límite de procesos de Android: " + if (LimiteProcesos.activo(ctx)) "SIN quitar" else "quitado (o no aplica)")
             appendLine("Escritorio elegido: ${Desktop.flavor.title} · fase: ${Desktop.phase}")
             appendLine("Instalados: " + Flavor.entries.joinToString { "${it.title} ${if (it.installed(ctx)) "sí" else "no"}" })
-            appendLine("---- registro (final) ----")
         }
         val registro = runCatching { file?.readText()?.takeLast(60_000) }.getOrNull().orEmpty().ifBlank { text }
-        return cabecera + registro.ifBlank { "(registro vacío)" }
+        return cabecera + hilos() + "---- registro (final) ----\n" + registro.ifBlank { "(registro vacío)" }
+    }
+
+    /**
+     * En qué llamada está bloqueado cada hilo del compositor y del servidor X (/proc/<pid>/task/<tid>/syscall), sin
+     * cargar nada en los procesos. Distingue un congelamiento: GNOME colgado esperando al servidor X tenía el hilo
+     * principal en ppoll (llamada 73) con 1 descriptor (0x1). Ver docs/presentacion-sin-copias.md, tanda 7.
+     */
+    private fun hilos(): String = buildString {
+        val vigilados = listOf("gnome-shell", "xfwm4", "kwin_x11", "XServerMain")
+        for (p in File("/proc").listFiles { f -> f.name.all(Char::isDigit) }.orEmpty()) {
+            val args = runCatching { File(p, "cmdline").readText().split('\u0000') }.getOrNull() ?: continue
+            val nombre = vigilados.firstOrNull { v -> args.any { it.substringAfterLast('/') == v || it.endsWith(".$v") } } ?: continue
+            val grupos = File(p, "task").listFiles().orEmpty().map { t ->
+                fun leer(f: String) = runCatching { File(t, f).readText().trim() }.getOrNull()
+                val c = leer("syscall")?.split(' ')
+                val llamada = when (c?.firstOrNull()) { // números de llamada de arm64
+                    null -> "sin permiso"
+                    "98" -> "futex"
+                    "73" -> "ppoll, ${c.getOrNull(2)?.removePrefix("0x")?.toLongOrNull(16)} descriptores"
+                    "22" -> "epoll_wait"
+                    "29" -> "ioctl"
+                    else -> c.take(4).joinToString(" ")
+                }
+                (if (t.name == p.name) "PRINCIPAL " else "") + "${leer("comm")} | $llamada | ${leer("wchan")}"
+            }.groupingBy { it }.eachCount()
+            appendLine("== $nombre (${p.name})")
+            grupos.entries.sortedByDescending { it.value }.forEach { (hilo, n) -> appendLine("$n× $hilo") }
+        }
+        if (isNotEmpty()) insert(0, "---- hilos (llamada al sistema y argumentos) ----\n")
     }
 }
 
