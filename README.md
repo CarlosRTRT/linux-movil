@@ -241,7 +241,7 @@ Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está b
 
 ## Colaborar
 
-**Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
+**Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada, en qué está cada hilo del escritorio y del servidor X —sirve para diagnosticar congelamientos— y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
 Siguientes pasos: probar en más dispositivos y otras Adreno, micrófono, la pantalla externa (estilo DeX), aceleración para GPU Mali (driver panfrost de Mesa) y GNOME con OpenGL nativo en vez de Zink.
 
