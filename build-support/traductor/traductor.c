@@ -96,6 +96,9 @@ static const char *traduce(const char *p, char *o) {
     }
     if (k == 0) { n[0] = '/'; n[1] = 0; k = 1; }
     if (bajo(n, "/dev/shm")) { u64 a = slen(shm); if (a + k >= RUTA) return p; mueve(o + a, n + 8, k - 8 + 1); memcpy(o, shm, a); return o; }
+    /* Android no tiene PCI ni deja leer esa lista, y libpci termina el programa si no puede: la prueba de GPU de
+     * Firefox moría ahí y Firefox dibujaba todo con la CPU (cortes en video y al desplazar). Lista vacía. */
+    if (bajo(n, "/proc/bus/pci/devices")) { memcpy(o, "/dev/null", 10); return o; }
     if (bajo(n, "/dev") || bajo(n, "/proc") || bajo(n, "/sys") || bajo(n, "/system") || bajo(n, "/apex") ||
         bajo(n, "/vendor") || bajo(n, "/data") || bajo(n, "/storage") || bajo(n, "/sdcard")) {
         mueve(o, n, k + 1); return o;               /* rutas de Android y dispositivos reales */
