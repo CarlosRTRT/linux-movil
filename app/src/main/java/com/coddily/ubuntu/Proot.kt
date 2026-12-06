@@ -65,6 +65,8 @@ class Proot(ctx: Context) {
             "/proc/sys/fs/inotify/max_user_watches" to "8192\n",
             "/proc/sys/kernel/overflowuid" to "65534\n",
             "/proc/sys/kernel/overflowgid" to "65534\n",
+            // Sin PCI: libpci termina el programa si no puede leerla (la prueba de GPU de Firefox moría ahí)
+            "/proc/bus/pci/devices" to "",
         )
     }
 
