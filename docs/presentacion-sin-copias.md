@@ -245,6 +245,25 @@ arreglo, 8 min seguidos sin congelarse (dos veces, la segunda con el APK y la co
 
 Pendiente: mandar a Mesa el arreglo de verdad (serial en `kopperGetSyncValues`).
 
+## Tanda 8: vsync real, r2 por defecto y Firefox con GPU
+
+**Vsync y r2.** Con el congelamiento resuelto, ya no hace falta forzar `MESA_VK_WSI_PRESENT_MODE=immediate`: cada app
+presenta en el modo que pide (GNOME, FIFO) y Vulkan vuelve a usar nuestro Turnip r2 cuando está descargado. S23,
+YouTube en Firefox 8 min sin congelarse.
+
+**El corte de imagen ("vsync apagado") era Firefox dibujando con la CPU.** Seguía con FIFO; solo en Firefox (video y
+desplazar), no al mover ventanas ni en el cubo de Vulkan o glmark2. `about:support`: aceleración bloqueada,
+`FEATURE_FAILURE_GLXTEST_FAILED`. Dos causas, las dos por no tener la GPU en `/dev/dri`:
+
+- Su prueba de GPU (`/usr/lib/firefox/gfxtest glx`) empieza leyendo la lista PCI con libpci; en Android no se puede
+  leer `/proc/bus/pci/devices` y libpci termina el programa. Arreglo: el traductor y PRoot dan una lista vacía.
+- Pasada esa, la prueba por EGL ve un dispositivo "por software" (`MESA_ACCELERATED FALSE`,
+  `FEATURE_FAILURE_SOFTWARE_GL`). Por GLX el driver responde acelerado. Arreglo: `gpu-select.so` deja a Firefox (y a
+  `gfxtest`) sin proveedor EGL (`__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null`) y usa WebRender por GLX.
+
+Resultado: WebRender por GPU, sin cortes al ver video ni al desplazar, y el video a pantalla completa más fluido.
+Cualquier otro programa que lea la lista PCI también deja de morir ahí.
+
 Prueba a ojo en el teléfono: `bash ~/prueba-parpadeo.sh immediate propio` (copiar `build-support/presentacion/prueba-parpadeo.sh`; Vulkan a pantalla completa, OpenGL a
 pantalla completa, Vulkan en ventana).
 
