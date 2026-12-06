@@ -243,7 +243,9 @@ Mesa main (2026-12).
 Con eso vuelve `FORCE_FLIP` a GNOME. S23, Big Buck Bunny en Firefox: con FORCE_FLIP se congelaba en ~1 min; con el
 arreglo, 8 min seguidos sin congelarse (dos veces, la segunda con el APK y la configuración por defecto).
 
-Pendiente: mandar a Mesa el arreglo de verdad (serial en `kopperGetSyncValues`).
+Arreglo de verdad para Mesa (serial en `kopperGetSyncValues`): `build-support/presentacion/mesa-kopper-serial.patch`,
+probado (sin él GNOME se congela en ~6 min; con él, 8 min sin congelarse). Borrador del merge request en
+`mesa-kopper-serial.md`; falta abrirlo en gitlab.freedesktop.org.
 
 ## Tanda 8: vsync real, r2 por defecto y Firefox con GPU
 

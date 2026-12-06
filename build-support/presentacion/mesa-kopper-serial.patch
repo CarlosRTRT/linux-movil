@@ -1,0 +1,52 @@
+diff --git a/src/gallium/frontends/dri/kopper.c b/src/gallium/frontends/dri/kopper.c
+index d9ed585..de257d4 100644
+--- a/src/gallium/frontends/dri/kopper.c
++++ b/src/gallium/frontends/dri/kopper.c
+@@ -24,6 +24,7 @@
+ #include "mesa_interface.h"
+ #include "git_sha1.h"
+ #include "util/format/u_format.h"
++#include "util/u_atomic.h"
+ #include "util/u_memory.h"
+ #include "util/u_inlines.h"
+ #include "util/box.h"
+@@ -568,10 +569,18 @@ kopperGetSyncValues(struct dri_drawable *drawable, int64_t target_msc, int64_t d
+    if (!drawable->is_window)
+       return 0;
+ 
++   /* Match the reply by our own serial: the server stamps events with the
++    * sequence of the last request it processed on this connection, which is
++    * not this one if another thread (e.g. the WSI present queue) sent a
++    * request in between. Comparing full_sequence then discarded our own reply
++    * and waited forever.
++    */
++   static uint32_t notify_msc_serial;
++   const uint32_t serial = p_atomic_inc_return(&notify_msc_serial);
++
+    xcb_present_select_input(conn, drawable->present_eid, xcb->window,
+                             XCB_PRESENT_EVENT_MASK_COMPLETE_NOTIFY);
+-   xcb_void_cookie_t cookie =
+-      xcb_present_notify_msc(conn, xcb->window, 0, target_msc, divisor, remainder);
++   xcb_present_notify_msc(conn, xcb->window, serial, target_msc, divisor, remainder);
+ 
+    xcb_generic_event_t *event;
+    int ret = 0;
+@@ -584,15 +593,11 @@ kopperGetSyncValues(struct dri_drawable *drawable, int64_t target_msc, int64_t d
+          xcb_present_complete_notify_event_t *ce =
+             (xcb_present_complete_notify_event_t *) event;
+ 
+-         if (ce->kind == XCB_PRESENT_COMPLETE_KIND_NOTIFY_MSC) {
++         if (ce->kind == XCB_PRESENT_COMPLETE_KIND_NOTIFY_MSC &&
++             ce->serial == serial) {
+             *ust = ce->ust;
+             *msc = ce->msc;
+-            *sbc = ce->serial;
+-
+-            if (event->full_sequence != cookie.sequence) {
+-               free(event);
+-               continue;
+-            }
++            *sbc = 0; /* the serial is ours, not a swap count (it was always 0) */
+ 
+             ret = 1;
+             free(event);
