@@ -6,18 +6,18 @@
 
 La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
 
-> **Estado: versión 0.1.8, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU, sin probar todavía. Ver [Compatibilidad](#compatibilidad). Incluye un **[modo rápido experimental](#modo-rápido-el-traductor-sin-proot)** que ejecuta el escritorio sin PRoot.
+> **Estado: versión 0.1.9, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU (probado en un Xiaomi con MediaTek y GPU Mali). Ver [Compatibilidad](#compatibilidad). Incluye un **[modo rápido experimental](#modo-rápido-el-traductor-sin-proot)** que ejecuta el escritorio sin PRoot.
 
 <details>
 <summary><b>English summary</b></summary>
 
-Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ubuntu XFCE or Kali Linux) on your phone: one app, no root, GPU-accelerated through the Adreno GPU (Mesa freedreno/Turnip), with its own embedded X server (a patched termux-x11) and PRoot as the container. Built for Samsung DeX use. An experimental fast mode runs the desktop without PRoot: an own seccomp-based syscall translator (no ptrace, no root) traps only path syscalls and translates them in-process, with each distro's glibc unmodified (5x faster process spawning, ~20x faster file access; details in [docs/sin-proot.md](docs/sin-proot.md)). It currently works only on Qualcomm Adreno GPUs; tested on an Adreno 740 (Galaxy S23 Ultra). The app itself is in Spanish; the installed systems follow the phone's language. Download the signed APK from [Releases](https://github.com/CarlosRTRT/linux-movil/releases). Technical details are in the sections below (in Spanish). Issues and pull requests are very welcome, especially test reports on other phones and GPUs.
+Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ubuntu XFCE or Kali Linux) on your phone: one app, no root, GPU-accelerated through the Adreno GPU (Mesa freedreno/Turnip), with its own embedded X server (a patched termux-x11) and PRoot as the container. Built for Samsung DeX use. An experimental fast mode runs the desktop without PRoot: an own seccomp-based syscall translator (no ptrace, no root) traps only path syscalls and translates them in-process, with each distro's glibc unmodified (5x faster process spawning, ~20x faster file access; details in [docs/sin-proot.md](docs/sin-proot.md)). GPU acceleration currently works only on Qualcomm Adreno GPUs (tested on an Adreno 740, Galaxy S23 Ultra); other GPUs fall back to CPU rendering (tested on a MediaTek/Mali phone). While debugging GNOME freezes we found a Zink bug in Mesa, reported as [mesa/mesa#17148](https://gitlab.freedesktop.org/mesa/mesa/-/issues/17148). The app itself is in Spanish; the installed systems follow the phone's language. Download the signed APK from [Releases](https://github.com/CarlosRTRT/linux-movil/releases). Technical details are in the sections below (in Spanish). Issues and pull requests are very welcome, especially test reports on other phones and GPUs.
 </details>
 
 ## Qué incluye
 
 - **Tres escritorios** para elegir: Ubuntu GNOME, Ubuntu XFCE y Kali Linux (XFCE). Kali va en un sistema aparte del de Ubuntu.
-- **GPU del teléfono**: el escritorio y las apps 3D se dibujan con la Adreno. En glmark2 se pasa de ~5 FPS por CPU a ~270–280 FPS.
+- **GPU del teléfono**: el escritorio y las apps 3D se dibujan con la Adreno. En glmark2 se pasa de ~5 FPS por CPU a ~270–280 FPS en ventana, y a pantalla completa hasta ~700–840 FPS (los cuadros van directo a la pantalla, sin copias). Firefox también dibuja con la GPU (WebRender), con vsync y sin cortes de imagen.
 - **Arranque rápido**: XFCE en ~1 s y GNOME en ~4 s (empezó tardando casi un minuto).
 - **Modo rápido (experimental)**: el escritorio corre sin PRoot, con un traductor propio de llamadas al sistema. Lanzar procesos es ~5 veces más rápido y trabajar con archivos ~20 veces; funcionan Firefox, VS Code, compiladores, binarios estáticos y programas en Go. En los tres escritorios. Ver [Modo rápido](#modo-rápido-el-traductor-sin-proot).
 - **Una sola app**: lleva su propio servidor X; no necesitas instalar Termux ni Termux:X11.
@@ -48,7 +48,7 @@ Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ub
 
 | Requisito | Detalle |
 |---|---|
-| **GPU** | **Adreno (Snapdragon).** Probado con éxito en la **Adreno 740** (Galaxy S23 Ultra, Android 17). Con otra GPU (Mali, PowerVR, Xclipse…) la app lo detecta y dibuja con la CPU (`llvmpipe`): es mucho más lento y **aún no se probó en un teléfono sin Adreno**. La pantalla principal indica qué GPU se detectó. |
+| **GPU** | **Adreno (Snapdragon).** Probado con éxito en la **Adreno 740** (Galaxy S23 Ultra, Android 17). Con otra GPU (Mali, PowerVR, Xclipse…) la app lo detecta y dibuja con la CPU (`llvmpipe`): es más lento, pero funciona. Probado en un **Xiaomi con MediaTek Helio G99 (Mali-G57, Android 14)**: XFCE, Firefox y video van bien. Para esos teléfonos se recomienda XFCE. La pantalla principal indica qué GPU se detectó. |
 | Procesador | ARM de 64 bits (`arm64-v8a`). |
 | Android | 8.0 o superior (`minSdk 26`). |
 | Espacio | ~4 GB por sistema (Ubuntu y Kali se instalan por separado). |
@@ -129,9 +129,12 @@ Todo el proceso —qué restricciones tiene Android, cada problema encontrado y 
 
 - **Mesa para contenedores Android** ([lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container)): `freedreno` (OpenGL nativo sobre KGSL) y `Turnip` (Vulkan). Una compilación para Ubuntu 24.04 y otra para Debian testing (la base de Kali). Se descarga al instalar, se verifica su SHA-256 y se **retiene** (`apt-mark hold`) para que una actualización del sistema no la pise.
 - **Sin compresión UBWC en todas las Adreno:** hacía parpadear la pantalla (en la 740 y en la 644 con GNOME); con `FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc` va estable al mismo ritmo (lfdevs/mesa-for-android-container#99).
-- **GNOME compone con Zink** (OpenGL sobre el Vulkan de Turnip): con el driver GL `kgsl` directo las texturas de ventana que entrega el servidor X se leen vacías. Pero las **apps usan `kgsl`**, porque con Zink las apps GTK4 dejaban restos al redimensionar. Lo decide por proceso [`gpu-select.so`](build-support/rootfs/gpu-select.c), una librería de 3,6 KB cargada con `LD_PRELOAD` (Zink para `gnome-shell`, `kgsl` para el resto).
-- `MESA_VK_WSI_PRESENT_MODE=immediate`: en modo FIFO, GNOME esperaba para siempre la confirmación de presentación del servidor X y se congelaba.
-- **`TERMUX_X11_FORCE_FLIP=1`:** termux-x11 muestra directamente los búferes a pantalla completa que entrega Mesa en vez de copiarlos antes a la pantalla raíz (lo tenía desactivado con Turnip, por el problema de UBWC ya resuelto). GNOME a pantalla completa: 212 → 268 FPS en glmark2. Sigue habiendo una copia por CPU al subir el cuadro a Android; eliminarla del todo es el siguiente experimento.
+- **GNOME compone con Zink** (OpenGL sobre el Vulkan de Turnip): con el driver GL `kgsl` directo las texturas de ventana que entrega el servidor X se leen vacías. Pero las **apps usan `kgsl`**, porque con Zink las apps GTK4 dejaban restos al redimensionar. Lo decide por proceso [`gpu-select.so`](build-support/rootfs/gpu-select.c), una librería de 4 KB cargada con `LD_PRELOAD` (Zink para `gnome-shell`, `kgsl` para el resto), que además aplica los dos arreglos de abajo.
+- **El congelamiento de GNOME era un fallo de Zink en Mesa.** Con un video, la imagen se quedaba quieta para siempre y el audio seguía. En cada cuadro mutter pregunta el contador de refrescos (`GLX_OML_sync_control`); Zink (`kopperGetSyncValues`) manda la petición al servidor X y solo acepta la respuesta que traiga el número de secuencia de esa petición. Pero el servidor marca sus respuestas con la última petición que procesó, y el hilo de presentación de Vulkan comparte esa conexión: si se cuela una petición suya, Zink descarta su propia respuesta y espera para siempre. Lo correcto es comparar un serial propio, como hace el OpenGL nativo (DRI3). Se encontró con una herramienta propia que hace que cada hilo escriba su pila ([`pila.c`](build-support/depuracion/pila.c)), porque en el S23 gdb no puede leer la memoria de otro proceso. **Arreglo en la app:** a `gnome-shell` se le ocultan `GLX_OML_sync_control` y `GLX_SGI_video_sync`, y mutter usa su propio reloj. **Reportado a Mesa** como [mesa/mesa#17148](https://gitlab.freedesktop.org/mesa/mesa/-/issues/17148), con la prueba: sin el arreglo se congela a los ~6 min de YouTube; comparando un serial, 8 min sin congelarse ([parche y detalles](build-support/presentacion/mesa-kopper-serial.md)).
+- **Firefox con GPU:** su prueba de arranque de la GPU fallaba y dibujaba todo con la CPU, con cortes de imagen al ver video y al desplazar. Ver «Arreglos para que todo funcione en un contenedor».
+- **Vsync real:** Vulkan presenta en el modo que pide cada app (GNOME, FIFO). Antes se forzaba `immediate` por el congelamiento de arriba.
+- **Nuestro Turnip (r2):** en KGSL no hay sincronización implícita, así que el servidor X podía mostrar cuadros a medio dibujar (parpadeo en ventanas, líneas a pantalla completa). Nuestra compilación de Turnip espera a la GPU antes de presentar cada cuadro. La app la descarga sola la primera vez (verificando su SHA-256) y la usa en Vulkan y en GNOME. Cómo se compila: [`compila-turnip.sh`](build-support/presentacion/compila-turnip.sh).
+- **Presentación sin copias:** termux-x11 muestra directamente los búferes a pantalla completa que entrega Mesa (`TERMUX_X11_FORCE_FLIP=1`), también cuando la app no espera al refresco (flip asíncrono), y los *pixmaps* del servidor viven en `AHardwareBuffer`, que Android muestra sin copiarlos. XFCE a pantalla completa en glmark2: de 277 a ~720 FPS, y el servidor X de un núcleo al 100 % a ~14 %. Todo el proceso, con las mediciones: [docs/presentacion-sin-copias.md](docs/presentacion-sin-copias.md).
 - Comando `gpu <programa>` para lanzar algo con la GPU a mano.
 - Respaldo **VNC** (Xtigervnc + noVNC en un `WebView`) y **virgl** para 3D, si el servidor X integrado no arranca.
 
@@ -143,6 +146,7 @@ Todo el proceso —qué restricciones tiene Android, cada problema encontrado y 
 | `dbus-daemon` fallaba | Intenta soltar privilegios, que Android no permite | Copia de la configuración sin `<user>` |
 | Firefox moría al abrir | `MOZ_RELEASE_ASSERT(mHandle.IsValid() && mMapping.IsValid())`: no puede sellar su memoria compartida en PRoot | `MOZ_SHM_NO_SEALS=1` y, como consecuencia, `MOZ_DISABLE_CONTENT_SANDBOX=1` (igual que proot-distro) |
 | Firefox (Ubuntu) es un *snap* | `snap` no funciona sin systemd | Repositorio APT oficial de Mozilla, comprobando la huella de la clave |
+| Firefox dibujaba con la CPU (cortes de imagen) | Su prueba de GPU (`gfxtest`) lee la lista PCI con libpci; Android no deja leer `/proc/bus/pci/devices` y libpci termina el programa. Pasado eso, la prueba por EGL ve un dispositivo «por software» (Mesa no encuentra la Adreno en `/dev/dri`) | El traductor y PRoot dan una lista PCI vacía, y `gpu-select.so` deja a Firefox sin EGL: por GLX la Adreno sale acelerada y Firefox usa WebRender por GPU |
 | Sesión de Kali se caía | `glycin` (íconos de GTK) aísla sus cargadores con `bubblewrap`, que necesita *user namespaces* que PRoot no da | `bwrap` reemplazado por uno que ejecuta el cargador sin aislamiento |
 | Fondo de Kali negro | Su configuración vieja (`monitor0..4`) no se migra al monitor `builtin` | Se agrega la entrada del monitor |
 | Todo diminuto a 3088×1440 | XFCE usa escala 1 | `WindowScalingFactor=2` y tema HiDPI si el escritorio mide ≥ 2500 px |
@@ -219,24 +223,27 @@ adb shell am start --activity-single-top -n com.coddily.ubuntu/.MainActivity --e
 adb shell run-as com.coddily.ubuntu cat files/setup.log                                            # registro con hora
 ```
 
-`flavor` acepta `Xfce`, `Gnome` y `Kali`. `--ez rapido true` (o `false`) activa o desactiva el modo rápido sin tocar la pantalla. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar).
+`flavor` acepta `Xfce`, `Gnome` y `Kali`. `--ez rapido true` (o `false`) activa o desactiva el modo rápido sin tocar la pantalla. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` (`/root/.sesion-env` en modo rápido) se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar). `/root/.x11-env` agrega variables al servidor X (una por línea, `NOMBRE=valor`).
+
+Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está bloqueado cada hilo, y [`build-support/depuracion/pila.c`](build-support/depuracion/pila.c), cargada con `LD_PRELOAD`, hace que con `kill -USR2 <pid>` cada hilo escriba su pila en `/tmp/pila-<pid>.txt` (gdb no sirve en teléfonos cuyo kernel no deja leer la memoria de otro proceso).
 
 ## Limitaciones conocidas
 
-- **La aceleración es solo para GPU Adreno.** En otras GPU se usa la CPU (más lento); ese modo se probó forzándolo en una Adreno, no en un teléfono sin ella.
+- **La aceleración es solo para GPU Adreno.** En otras GPU se usa la CPU (más lento); probado en un teléfono MediaTek con GPU Mali.
+- GNOME esquiva el fallo de Zink ([mesa/mesa#17148](https://gitlab.freedesktop.org/mesa/mesa/-/issues/17148)) ocultándole una extensión; el arreglo de verdad depende de Mesa.
 - Firefox funciona **sin su sandbox de pestañas** (limitación de PRoot).
 - Con el driver `kgsl` como compositor, las ventanas se leen vacías; por eso GNOME usa Zink. Sin resolver.
 - PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo. El modo rápido lo evita, pero es experimental.
 - En modo rápido, VS Code (Electron) dibuja sin GPU: el proceso de GPU de Chromium no arranca y sigue por software.
 - No hay `systemd` ni `snap`.
 - En Kali, Firefox sale en inglés; en Ubuntu XFCE, la Terminal y el gestor de archivos tienen los menús en inglés.
-- Probada solo en Android 17. En Android 12 y 13 el límite de procesos solo se quita con `adb`.
+- Probada en Android 17 y 14. En Android 12 y 13 el límite de procesos solo se quita con `adb`.
 
 ## Colaborar
 
 **Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
-Siguientes pasos: probar en más dispositivos (sobre todo con GPU que no son Adreno), micrófono, la pantalla externa (estilo DeX) y ver si otras GPU pueden usar su aceleración.
+Siguientes pasos: probar en más dispositivos y otras Adreno, que las apps con su propia prueba de GPU (Chromium, VS Code y otras Electron) la usen como ya lo hace Firefox, micrófono, la pantalla externa (estilo DeX), aceleración para GPU Mali (driver panfrost de Mesa) y GNOME con OpenGL nativo en vez de Zink.
 
 ## Licencia y créditos
 
