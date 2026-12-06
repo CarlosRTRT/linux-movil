@@ -234,7 +234,7 @@ Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está b
 - Firefox funciona **sin su sandbox de pestañas** (limitación de PRoot).
 - Con el driver `kgsl` como compositor, las ventanas se leen vacías; por eso GNOME usa Zink. Sin resolver.
 - PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo. El modo rápido lo evita, pero es experimental.
-- En modo rápido, VS Code (Electron) dibuja sin GPU: el proceso de GPU de Chromium no arranca y sigue por software.
+- Chromium no se puede instalar: en Ubuntu es un *snap*, que no funciona sin systemd (VS Code y las demás apps Electron sí funcionan, con GPU).
 - No hay `systemd` ni `snap`.
 - En Kali, Firefox sale en inglés; en Ubuntu XFCE, la Terminal y el gestor de archivos tienen los menús en inglés.
 - Probada en Android 17 y 14. En Android 12 y 13 el límite de procesos solo se quita con `adb`.
@@ -243,7 +243,7 @@ Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está b
 
 **Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
-Siguientes pasos: probar en más dispositivos y otras Adreno, que las apps con su propia prueba de GPU (Chromium, VS Code y otras Electron) la usen como ya lo hace Firefox, micrófono, la pantalla externa (estilo DeX), aceleración para GPU Mali (driver panfrost de Mesa) y GNOME con OpenGL nativo en vez de Zink.
+Siguientes pasos: probar en más dispositivos y otras Adreno, micrófono, la pantalla externa (estilo DeX), aceleración para GPU Mali (driver panfrost de Mesa) y GNOME con OpenGL nativo en vez de Zink.
 
 ## Licencia y créditos
 
