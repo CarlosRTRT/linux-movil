@@ -1,6 +1,8 @@
 # Arreglo para Mesa: `kopperGetSyncValues` se cuelga para siempre
 
-Borrador del merge request para https://gitlab.freedesktop.org/mesa/mesa (lo abre el dueño del repo con su cuenta).
+**Reportado a Mesa como issue: https://gitlab.freedesktop.org/mesa/mesa/-/issues/17148** (2026-12-06), sin código: las
+reglas de Mesa (docs/submittingpatches.rst) no aceptan textos escritos por IA y piden declarar el código generado
+(`Generated-by: LLM`). El borrador de merge request de abajo queda solo como referencia técnica: no usarlo tal cual.
 El parche es `mesa-kopper-serial.patch` (contra Mesa main de 2026-11, igual en main de 2026-12).
 
 ## Título
