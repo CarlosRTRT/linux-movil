@@ -45,15 +45,17 @@ if [ "$PANTALLA" = x11 ]; then
   if [ $USAR_GPU = 1 ]; then
     # Driver OpenGL nativo de la Adreno (Mesa freedreno/KGSL)
     export MESA_LOADER_DRIVER_OVERRIDE=kgsl; echo ">> GPU Adreno activa"
+    # Vulkan (y Zink, que GNOME usa) con nuestro Turnip si ya se descargó (turnip-setup.sh): espera a que la GPU
+    # termine cada cuadro antes de presentarlo. Sin eso, parpadeo en ventanas y líneas a pantalla completa.
+    T=/opt/mesa-propio/share/vulkan/icd.d/freedreno_icd.aarch64.json
+    [ -f $T ] && export VK_DRIVER_FILES=$T
   else
     # Sin Adreno: OpenGL por CPU (llvmpipe). Se fuerza para no usar el Mesa de Adreno aunque esté instalado.
     unset MESA_LOADER_DRIVER_OVERRIDE; export LIBGL_ALWAYS_SOFTWARE=1
     echo ">> Sin GPU compatible: el escritorio se dibuja con la CPU (más lento)"
   fi
-  # Vulkan (y Zink, que GNOME usa) presenta en modo FIFO esperando que el servidor confirme cada cuadro;
-  # a veces esa confirmación no llega y GNOME se congela. En "immediate" no espera. termux-x11 ya
-  # compone la pantalla, así que no hay tearing visible.
-  export MESA_VK_WSI_PRESENT_MODE=immediate
+  # Vulkan presenta en el modo que pida cada app (GNOME: FIFO, con vsync). Antes se forzaba "immediate" porque con
+  # FIFO GNOME se congelaba: era Zink esperando un vblank que descartaba (lo arregla gpu-select.so, tanda 7).
   # Sin compresión UBWC en cualquier Adreno: el servidor X lee los cuadros como memoria lineal y, comprimidos,
   # parpadean (lfdevs/mesa-for-android-container#99; visto en la 740 y en la 644 con GNOME). Sin ella va
   # estable y al mismo ritmo (S23: 270 FPS).
@@ -138,7 +140,7 @@ sonido() { # $1: cómo lanzar como el usuario (runuser con PRoot; nada en modo r
 
 # Modo rápido: guardar las variables de la sesión para sesion-rapida.sh (la lanza la app sin PRoot) y terminar
 modo_rapido() {
-  export -p | grep -E '^declare -x (DISPLAY|XDG_[A-Z_]+|GNOME_SHELL_SESSION_MODE|LD_PRELOAD|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG)=' > /tmp/sesion-rapida.env
+  export -p | grep -E '^declare -x (DISPLAY|XDG_[A-Z_]+|GNOME_SHELL_SESSION_MODE|LD_PRELOAD|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG|VK_DRIVER_FILES)=' > /tmp/sesion-rapida.env
   [ -n "$ZONA" ] && echo "export TZ=$ZONA" >> /tmp/sesion-rapida.env
   echo "export SESION=$SESSION" >> /tmp/sesion-rapida.env
   echo ">> preparado para el modo rápido"
