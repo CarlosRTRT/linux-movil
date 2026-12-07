@@ -217,7 +217,7 @@ YouTube en Firefox, cuando aún se adivinaba:
 | r2 con espera limitada a 100 ms | no | se congela, y la espera nunca llegó al límite |
 
 - gnome-shell con OpenGL nativo (kgsl) en vez de Zink: no carga Vulkan, pero las ventanas salen invisibles (kgsl no
-  lee los dmabuf del servidor), como en noviembre.
+  lee los dmabuf del servidor), como en noviembre. Resuelto en la 0.1.10: ver «GNOME con OpenGL nativo» al final.
 
 ## Tanda 7: la causa del congelamiento de GNOME
 
@@ -279,3 +279,24 @@ pantalla completa, Vulkan en ventana).
   GNOME (Zink) y, más adelante, DXVK.
 - **Sincronización:** el servidor no debe mostrar un búfer hasta que la GPU termine de dibujarlo (vallas de Present o
   esperar en el cliente).
+
+## GNOME con OpenGL nativo (0.1.10)
+
+gnome-shell deja Zink y compone con freedreno sobre KGSL, como las apps. Hacían falta tres cosas:
+
+1. **Importar dma-buf.** freedreno con KGSL no importa los `dma-buf` del servidor X salvo con
+   `FD_KGSL_ENABLE_DMABUF=1` (`fd_kgsl_dmabuf_enabled()` en `freedreno_screen.c`). Sin eso, `texture_from_pixmap`
+   da texturas vacías: las "ventanas invisibles" de noviembre.
+2. **Altura a múltiplo de 4.** El layout lineal de freedreno redondea la altura de la última capa a 4 filas (la GPU
+   lee en bloques de 16x4) y rechaza importar un búfer más chico (`invalid size (2854656 vs 2850816)`, visible con
+   `FD_MESA_DEBUG=layout`). termux-x11 reservaba la altura justa: con alturas impares la importación fallaba sin
+   error y GNOME mostraba la imagen vieja de la ventana (contenido corrido, esquinas con muescas) o negro, y
+   parpadeaba en cada redibujo. Arreglo en el parche 0001 (`LorieBuffer_convert`). Prueba con pixmaps de 640x480,
+   1003x707, 757x640 y 1601x999, de 24 y 32 bits, enlazando y repintando: 16 fallos antes, 0 después.
+3. **Ritmo.** Con `GLX_OML_sync_control`, `GLX_SGI_video_sync` y `GLX_INTEL_swap_event`, mutter consulta el contador
+   de refrescos ~330 veces/s y presenta ~163 cuadros/s desparejos en 120 Hz. Sin ellas presenta 119-120 por flip.
+   Los cuadros se contaron con `PresentCompleteNotify` sobre la ventana de superposición de Composite (solo
+   `kind=PIXMAP`).
+
+S23 Ultra, glmark2 en ventana dentro de GNOME: **781 con Zink → 1234 con OpenGL nativo**. 8 min de YouTube +
+glmark2 sin ningún segundo sin cuadros.

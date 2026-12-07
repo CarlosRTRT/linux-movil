@@ -1,14 +1,14 @@
 /*
  * gpu-select.so: elige el driver de Mesa para cada proceso de la sesión gráfica (vía LD_PRELOAD).
  *
- * - gnome-shell compone con Zink (OpenGL sobre el Vulkan de la Adreno): con el driver GL kgsl las
- *   texturas de ventana que entrega el servidor X se leen vacías.
- * - Todo lo demás usa kgsl (GL nativo): con Zink, las apps GTK4 dejaban restos de cuadros viejos
- *   al redimensionar.
- * - gnome-shell no ve GLX_OML_sync_control ni GLX_SGI_video_sync: con ellas mutter pide en cada cuadro el contador de
- *   vblank, y Zink (kopperGetSyncValues) espera sin límite una respuesta que descarta si otro hilo usó la conexión
- *   (compara full_sequence en vez de un serial). GNOME se congelaba para siempre con un video (el audio seguía).
- *   Sin ellas mutter usa su propio reloj. Ver docs/presentacion-sin-copias.md (tanda 7).
+ * - Todos usan kgsl (GL nativo), también gnome-shell. Antes gnome-shell iba con Zink porque las texturas de
+ *   ventana que entrega el servidor X (dmabuf) se leían vacías: kgsl solo importa dmabuf con
+ *   FD_KGSL_ENABLE_DMABUF=1. Con eso, glmark2 en ventana pasa de 781 (Zink) a 1234. Con Zink, además, las apps
+ *   GTK4 dejaban restos de cuadros viejos al redimensionar.
+ * - gnome-shell no ve GLX_OML_sync_control, GLX_SGI_video_sync ni GLX_INTEL_swap_event: con ellas mutter consulta
+ *   el contador de vblank (~330 veces/s) y presenta a un ritmo desparejo (~163 cuadros/s con pantalla de 120 Hz).
+ *   Sin ellas usa su propio reloj y presenta 119-120 cuadros/s por flip. Con Zink, esas consultas además lo
+ *   congelaban (kopperGetSyncValues, ver docs/presentacion-sin-copias.md, tanda 7).
  * - Firefox sin EGL: su prueba de GPU por EGL ve un dispositivo "por software" (Mesa no encuentra la Adreno en
  *   /dev/dri, está en /dev/kgsl) y Firefox dibuja todo con la CPU. Por GLX la reconoce acelerada y usa WebRender.
  *
@@ -29,13 +29,14 @@ char *getenv(const char *name);
 
 __attribute__((constructor)) static void gpu_select(void) {
     const char *nombre = program_invocation_short_name;
+    setenv("MESA_LOADER_DRIVER_OVERRIDE", "kgsl", 1);
     if (strcmp(nombre, "gnome-shell") == 0) {
-        setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
-        setenv("glx_extension_override", "-GLX_OML_sync_control -GLX_SGI_video_sync", 1);
+        setenv("FD_KGSL_ENABLE_DMABUF", "1", 1);
+        setenv("glx_extension_override", "-GLX_OML_sync_control -GLX_SGI_video_sync -GLX_INTEL_swap_event", 1);
         return;
     }
-    setenv("MESA_LOADER_DRIVER_OVERRIDE", "kgsl", 1);
-    unsetenv("glx_extension_override"); // las apps (kgsl, cargador DRI3) no tienen el fallo
+    unsetenv("FD_KGSL_ENABLE_DMABUF"); // las apps quedan como antes
+    unsetenv("glx_extension_override");
     const char *egl = getenv("__EGL_VENDOR_LIBRARY_FILENAMES");
     if (strncmp(nombre, "firefox", 7) == 0 || strcmp(nombre, "gfxtest") == 0) // gfxtest: su prueba de GPU
         setenv("__EGL_VENDOR_LIBRARY_FILENAMES", SIN_EGL, 1);

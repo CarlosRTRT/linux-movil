@@ -111,7 +111,7 @@ index 4b4c43c..5acc8b3 100644
 -        size_t size = alignToPage(buffer->desc.stride * buffer->desc.height * sizeof(uint32_t));
 -        int fd = LorieBuffer_createRegion("LorieBuffer", size);
 +        int32_t stride = (buffer->desc.width + 15) & ~15; // filas alineadas a 64 bytes, como pide la Adreno
-+        size_t size = alignToPage(stride * buffer->desc.height * sizeof(uint32_t));
++        size_t size = alignToPage(stride * ((buffer->desc.height + 3) & ~3) * sizeof(uint32_t)); // altura a múltiplo de 4: Mesa kgsl no importa sin ese margen
 +        int fd = createDmaHeapRegion(size);
 +        if (fd < 0)
 +            fd = LorieBuffer_createRegion("LorieBuffer", size);
