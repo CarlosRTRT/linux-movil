@@ -104,3 +104,19 @@ index c5b17bc..af5b94b 100644
     /* Allocate the image from the driver
      */
     buffer = calloc(1, sizeof *buffer);
+diff --git a/src/gallium/targets/dri/meson.build b/src/gallium/targets/dri/meson.build
+index 36c2106..105d6c7 100644
+--- a/src/gallium/targets/dri/meson.build
++++ b/src/gallium/targets/dri/meson.build
+@@ -36,7 +36,11 @@ endif
+ if get_option('unversion-libgallium') or with_platform_android
+   libgallium_name = 'gallium_dri'
+ else
++  # Ubuntu Móvil: con otro vendor de glvnd, otra libgallium, que convive con la del sistema en el mismo proceso
+   libgallium_name = 'gallium-@0@'.format(meson.project_version())
++  if get_option('glvnd-vendor-name') != 'mesa'
++    libgallium_name += '-' + get_option('glvnd-vendor-name')
++  endif
+ endif
+ 
+ libgallium_dri = shared_library(
