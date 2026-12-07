@@ -336,10 +336,11 @@ Lo que queda en el servidor son las copias 2 y 3 (47 % + 35 % de su tiempo). Par
 copiar con la GPU (los ganchos de EXA hoy no hacen nada y todo cae en pixman), con los cuadros de las apps y las
 ventanas en `AHardwareBuffer`.
 
-## Copias de ventanas con la GPU (prototipo, experimental)
+## Copias de ventanas con la GPU (0.1.12)
 
-Las copias 2 y 3 de la tabla anterior las hace pixman porque los ganchos de EXA de termux-x11 no hacían nada. El
-parche [0003](../third_party/patches/termux-x11/0003-copias-gpu.patch) los implementa con `TERMUX_X11_GPU_COPY=1`:
+Las copias 2 y 3 de la tabla anterior las hacía pixman porque los ganchos de EXA de termux-x11 no hacían nada. El
+parche [0003](../third_party/patches/termux-x11/0003-copias-gpu.patch) los implementa (`TERMUX_X11_GPU_COPY=1`, que la
+app pone por defecto):
 
 - **Contexto GLES propio en el hilo del servidor** (`gpucopy.c`, en el parche;
   aparte porque las cabeceras de GLES chocan con las de OpenGL de escritorio de `glxserver.h`). Cada `AHardwareBuffer`
@@ -351,28 +352,31 @@ parche [0003](../third_party/patches/termux-x11/0003-copias-gpu.patch) los imple
   quedan como estaban hasta que mutter las importa.
 - **Alfa:** en RGBX la GPU no escribe el cuarto byte y el marco de mutter salía transparente (el fondo negro de la app
   se sumaba al escritorio). Los pixmaps de 32 bits pasan a RGBA, que tiene el mismo orden de bytes.
-- **Sincronización:** `glFinish` al terminar cada tanda de copias, porque mutter lee el marco con su GPU y KGSL no
-  tiene sincronización implícita.
+- **Sincronización:** KGSL no tiene sincronización implícita. Si el destino lo lee mutter con su GPU (está exportado),
+  `glFinish` al terminar la tanda de copias; si no, `glFlush`, y el `WaitMarker` de EXA espera antes de que lo toque
+  la CPU.
 - **Altura a múltiplo de 4** también en los `AHardwareBuffer` (mismo margen que exige Mesa en dma-heap).
 
-S23 Ultra, glmark2 en ventana de 1200x700 dentro de GNOME, con nuestro OpenGL y búferes del servidor
-(`MESA_DRI3_SERVER_PIXMAPS=1 FD_KGSL_ENABLE_DMABUF=1`):
+Para que las apps dibujen en búferes del servidor, nuestro OpenGL dejó de ser solo para gnome-shell: desde
+`gl-propio-r2` es un *vendor* aparte de glvnd (`-Dglvnd-vendor-name=propio`, con GLX, EGL y GLES) con su propia
+`libgallium-…-propio.so`, así que convive con el Mesa del sistema en el mismo proceso. `gpu-select.so` lo elige en
+gnome-shell y en lo que tenga `GNOME` en `XDG_CURRENT_DESKTOP`, sin relanzar nada:
+`__GLX_VENDOR_LIBRARY_NAME=propio`, `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/ubuntu-movil/50_propio.json` (fuera de
+`egl_vendor.d`, para que glvnd no lo cargue en todos los programas), `MESA_DRI3_SERVER_PIXMAPS=1` y
+`FD_KGSL_ENABLE_DMABUF=1`. En XFCE no: sin compositor el cuadro va directo a la pantalla, que no copia la GPU.
 
-| | Copias con CPU | Copias con GPU |
+S23 Ultra, glmark2 en ventana de 1200x700 dentro de GNOME:
+
+| | 0.1.11 | Copias con GPU |
 |---|---|---|
 | Servidor X, a 120 Hz (`vblank_mode=3`) | 58 % | 35 % |
-| Servidor X, sin límite | 97 % | 39 % |
-| glmark2, sin límite | ~1950 FPS | ~1100 FPS |
-| Servidor X con la terminal escupiendo texto | 25 % | 24 % |
+| Servidor X, sin límite | 97 % | 40 % |
+| glmark2, sin límite | ~1950 FPS | ~1400 FPS |
+| Servidor X con la terminal escupiendo texto | 25 % | 26 % |
 
 Al ritmo de la pantalla ahorra el 40 % del servidor X sin perder cuadros. Sin límite, glmark2 baja porque el servidor
-espera la copia de cada cuadro (`glFinish`) y la GPU alterna tres contextos. Con la terminal no cambia nada: lo que
-pesa ahí es dibujar el texto (glifos de XRender con `over_n_8888_8888_ca`), no copiar ventanas.
-
-**Pendiente para activarlo por defecto:**
-
-1. Que las apps dibujen en búferes del servidor. Solo pasa con nuestro OpenGL, y hoy únicamente lo usa gnome-shell;
-   nuestra compilación no trae EGL (GTK4, Electron). Haría falta el Mesa completo propio en lugar del de lfdevs, con
-   `MESA_DRI3_SERVER_PIXMAPS=1` y `FD_KGSL_ENABLE_DMABUF=1` para las apps.
-2. Cambiar `glFinish` por una valla que se espere justo antes de avisar del daño a mutter.
-3. Probar a mano redimensionar, menús y el cursor sobre ventanas con las copias activas.
+espera la copia de cada cuadro que lee mutter y la GPU alterna tres contextos. Con la terminal no cambia nada: lo que
+pesa ahí es dibujar el texto (glifos de XRender con `over_n_8888_8888_ca`), no copiar ventanas. Probado además con
+Nautilus (GTK4 por EGL) y VS Code (Electron, ANGLE por GLX). Firefox (WebRender por GLX) dejaba basura en la ventana
+con su redibujado parcial, aun devolviendo edad 0 del búfer: `gpu-select` le oculta `GLX_EXT_buffer_age` y dibuja
+cuadros enteros. La causa no está aislada.
