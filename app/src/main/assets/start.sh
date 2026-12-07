@@ -180,9 +180,9 @@ if [ "$SESSION" = gnome ]; then
     [ -f /usr/share/dbus-1/$s.service ] && mv /usr/share/dbus-1/$s.service /usr/share/dbus-1/$s.service.off
   done
   export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu XDG_SESSION_TYPE=x11 GNOME_SHELL_SESSION_MODE=ubuntu
-  # GNOME compone con la GPU vía Zink (OpenGL sobre el Vulkan de la Adreno): el servidor X le entrega
-  # cada ventana como dmabuf; con el driver kgsl directo esas texturas se leen vacías. Las apps, en
-  # cambio, van con kgsl (con Zink dejaban restos al redimensionar). gpu-select.so lo decide por proceso.
+  # GNOME y las apps dibujan con kgsl (GL nativo de la Adreno). gpu-select.so ajusta cada proceso: a
+  # gnome-shell le activa la importación de dmabuf (las ventanas del servidor X) y le oculta las
+  # extensiones de vblank.
   if [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ]; then
     mv /root/gpu-select.so /usr/local/lib/gpu-select.so
     export LD_PRELOAD=/usr/local/lib/gpu-select.so
