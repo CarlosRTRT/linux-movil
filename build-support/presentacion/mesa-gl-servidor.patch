@@ -1,0 +1,106 @@
+diff --git a/src/gallium/frontends/dri/loader_dri3_helper.c b/src/gallium/frontends/dri/loader_dri3_helper.c
+index c5b17bc..af5b94b 100644
+--- a/src/gallium/frontends/dri/loader_dri3_helper.c
++++ b/src/gallium/frontends/dri/loader_dri3_helper.c
+@@ -1644,6 +1644,88 @@ has_supported_modifier(struct loader_dri3_drawable *draw, unsigned int format,
+    return found;
+ }
+ 
++/* Ubuntu Móvil: con MESA_DRI3_SERVER_PIXMAPS=1 el búfer no lo reserva el driver: se le pide un pixmap al servidor X
++ * (CreatePixmap + DRI3BuffersFromPixmap) y se importa para dibujar en él. En termux-x11 esos pixmaps son
++ * AHardwareBuffer, que Android muestra sin copiarlos cuando el cuadro se presenta con un flip. Solo una capa (lineal)
++ * y el mismo GPU. Si algo falla, devuelve NULL y se usa el camino normal.
++ */
++static bool
++dri3_server_pixmaps_enabled(struct loader_dri3_drawable *draw)
++{
++   static int enabled = -1;
++   if (enabled < 0)
++      enabled = debug_get_bool_option("MESA_DRI3_SERVER_PIXMAPS", false);
++   return enabled && draw->type == LOADER_DRI3_DRAWABLE_WINDOW &&
++          draw->dri_screen_render_gpu == draw->dri_screen_display_gpu;
++}
++
++static struct loader_dri3_buffer *
++dri3_alloc_server_buffer(struct loader_dri3_drawable *draw, unsigned int fourcc,
++                         int width, int height, int depth)
++{
++   struct loader_dri3_buffer *buffer = calloc(1, sizeof *buffer);
++   xcb_dri3_buffers_from_pixmap_reply_t *bps = NULL;
++   xcb_pixmap_t pixmap = 0;
++   int sync_fd = -1;
++
++   if (!buffer)
++      return NULL;
++   buffer->cpp = dri3_cpp_for_fourcc(fourcc);
++   if (!buffer->cpp)
++      goto fail;
++
++   pixmap = xcb_generate_id(draw->conn);
++   if (!check_xcb_error(xcb_create_pixmap_checked(draw->conn, depth, pixmap, draw->drawable,
++                                                  width, height),
++                        "xcb_create_pixmap")) {
++      pixmap = 0;
++      goto fail;
++   }
++
++   bps = xcb_dri3_buffers_from_pixmap_reply(draw->conn,
++                                            xcb_dri3_buffers_from_pixmap(draw->conn, pixmap), NULL);
++   if (!bps || bps->nfd != 1 || bps->width != width || bps->height != height) {
++      mesa_loge("DRI3 server pixmaps: el servidor no entregó un búfer de %dx%d", width, height);
++      goto fail;
++   }
++
++   /* loader_dri3_create_image_from_buffers cierra los fds: se guarda una copia para la sincronización */
++   sync_fd = fcntl(xcb_dri3_buffers_from_pixmap_reply_fds(draw->conn, bps)[0], F_DUPFD_CLOEXEC, 3);
++   buffer->strides[0] = xcb_dri3_buffers_from_pixmap_strides(bps)[0];
++   buffer->offsets[0] = xcb_dri3_buffers_from_pixmap_offsets(bps)[0];
++   buffer->modifier = bps->modifier;
++   buffer->image = loader_dri3_create_image_from_buffers(draw->conn, bps, fourcc,
++                                                         draw->dri_screen_render_gpu, buffer);
++   if (!buffer->image) {
++      mesa_loge("DRI3 server pixmaps: no se pudo importar el búfer del servidor (%dx%d, stride %u)",
++                width, height, buffer->strides[0]);
++      goto fail;
++   }
++
++   if (sync_fd >= 0 && !debug_get_bool_option("MESA_DRI3_DISABLE_PRESENT_WAIT_FENCE", false))
++      dri3_present_sync_init(draw, sync_fd);
++   if (sync_fd >= 0)
++      close(sync_fd);
++   free(bps);
++
++   buffer->pixmap = pixmap;
++   buffer->own_pixmap = true;
++   buffer->width = width;
++   buffer->height = height;
++   dri3_setup_present_wait_fence(draw, buffer);
++   dri3_fence_set(buffer);
++   return buffer;
++
++fail:
++   if (sync_fd >= 0)
++      close(sync_fd);
++   if (pixmap)
++      xcb_free_pixmap(draw->conn, pixmap);
++   free(bps);
++   free(buffer);
++   return NULL;
++}
++
+ /** loader_dri3_alloc_render_buffer
+  *
+  * Use the driver createImage function to construct a struct dri_image, then
+@@ -1666,6 +1748,12 @@ dri3_alloc_render_buffer(struct loader_dri3_drawable *draw, unsigned int fourcc,
+    int i, mod;
+    int ret;
+ 
++   if (dri3_server_pixmaps_enabled(draw)) {
++      buffer = dri3_alloc_server_buffer(draw, fourcc, width, height, depth);
++      if (buffer)
++         return buffer;
++   }
++
+    /* Allocate the image from the driver
+     */
+    buffer = calloc(1, sizeof *buffer);

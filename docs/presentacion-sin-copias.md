@@ -300,3 +300,38 @@ gnome-shell deja Zink y compone con freedreno sobre KGSL, como las apps. Hacían
 
 S23 Ultra, glmark2 en ventana dentro de GNOME: **781 con Zink → 1234 con OpenGL nativo**. 8 min de YouTube +
 glmark2 sin ningún segundo sin cuadros.
+
+## GNOME sin copiar su cuadro final (0.1.11)
+
+Con GNOME en OpenGL nativo quedaban tres copias con la CPU por cada cuadro de una app en ventana. Perfil del
+servidor X (S23 Ultra, glmark2 en ventana de 1200x700, 1559 FPS, servidor X al 143 %):
+
+| Copia | Dónde | Peso |
+|---|---|---|
+| 1. Subir el cuadro de GNOME a la GPU de Android | `uploadDamagedRows` del renderer (`glTexSubImage2D`): el búfer de gnome-shell es dma-heap (`LORIEBUFFER_FD`) | 42 % |
+| 2. Cuadro de la app → su ventana | Present copia con pixman (`src_8888_8888`) | 24 % |
+| 3. Ventana → marco de mutter | `compPaintChildrenToWindow` (ventana de 24 bits dentro del marco de 32) con pixman (`src_x888_8888`) | 21 % |
+
+**La copia 1, fuera.** El OpenGL de Android no importa dma-buf, solo `AHardwareBuffer`. Así que la memoria tiene que
+reservarla el servidor: nuestro parche al cargador DRI3 de Mesa ([`mesa-gl-servidor.patch`](../build-support/presentacion/mesa-gl-servidor.patch),
+el equivalente para OpenGL del de Vulkan) pide un pixmap al servidor (`CreatePixmap` + `DRI3BuffersFromPixmap`) y lo
+importa como búfer de dibujo. Con `TERMUX_X11_AHB_PIXMAPS=1`, termux-x11 los entrega como `AHardwareBuffer` y el flip
+los muestra sin copias. Los pixmaps de ventanas (Composite) se quedan en dma-heap: el servidor los copia con la CPU,
+y leer un `AHardwareBuffer` con la CPU es ~9 % más lento (tanda 4).
+
+**Solo para gnome-shell.** Nuestra compilación (freedreno + GLX, sin EGL ni Vulkan) vive en `/opt/mesa-propio-gl`.
+glibc solo lee `LD_LIBRARY_PATH` al arrancar, así que `gpu-select.so` relanza gnome-shell una vez con esa ruta y
+`MESA_DRI3_SERVER_PIXMAPS=1`, y en el segundo arranque restaura la ruta original: lo que abre GNOME
+(`mutter-x11-frames`, las apps) carga el Mesa del sistema. Probar a mano:
+`LD_LIBRARY_PATH=/opt/mesa-propio-gl/lib/aarch64-linux-gnu MESA_DRI3_SERVER_PIXMAPS=1 programa`.
+
+| S23 Ultra, glmark2 en ventana | Mesa de lfdevs | OpenGL propio |
+|---|---|---|
+| glmark2 | 1559 FPS | 1833-2169 FPS |
+| Servidor X | 143 % | 97-99 % |
+| gnome-shell | 24 % | 23-24 % |
+| Subida del cuadro de GNOME | 42 % | 0,5 % |
+
+Lo que queda en el servidor son las copias 2 y 3 (47 % + 35 % de su tiempo). Para sacarlas, el servidor tendría que
+copiar con la GPU (los ganchos de EXA hoy no hacen nada y todo cae en pixman), con los cuadros de las apps y las
+ventanas en `AHardwareBuffer`.
