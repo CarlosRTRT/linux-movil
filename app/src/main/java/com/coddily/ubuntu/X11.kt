@@ -58,6 +58,9 @@ object X11 {
             // Los búferes que pide el OpenGL de gnome-shell por DRI3 van en AHardwareBuffer: Android los muestra sin que el
             // servidor los copie. glmark2 en ventana dentro de GNOME: 1559 -> 1833 FPS, servidor X de 143 % a 99 %.
             put("TERMUX_X11_AHB_PIXMAPS", "1")
+            // Copias de ventanas con la GPU (EXA) cuando origen y destino son AHardwareBuffer: el cuadro que presenta una app
+            // con nuestro OpenGL, su ventana y el marco de mutter. glmark2 en ventana a 120 Hz: servidor X de 58 % a 35 %.
+            put("TERMUX_X11_GPU_COPY", "1")
             // Pruebas: variables extra para el servidor X (una por línea, NOMBRE=valor), sin recompilar
             File(rootfs, "root/.x11-env").takeIf { it.exists() }?.readLines()?.forEach { l ->
                 l.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { put(it[0].trim(), it[1].trim()) }
