@@ -1,8 +1,8 @@
 diff --git a/lorie/src/main/cpp/lorie/InitOutput.c b/lorie/src/main/cpp/lorie/InitOutput.c
-index bb30184..1de07d7 100644
+index bb30184..ccc9151 100644
 --- a/lorie/src/main/cpp/lorie/InitOutput.c
 +++ b/lorie/src/main/cpp/lorie/InitOutput.c
-@@ -108,11 +108,28 @@ typedef struct {
+@@ -108,11 +108,29 @@ typedef struct {
      bool flipped, wasLocked, imported, exported, window;
      void *locked;
      void *mem;
@@ -17,7 +17,8 @@ index bb30184..1de07d7 100644
 +void lorieGpuRelease(void *target);
 +void lorieGpuBegin(void *src, void *dst, int alpha);
 +void lorieGpuBlit(int sx, int sy, int dx, int dy, int w, int h);
-+void lorieGpuEnd(void);
++void lorieGpuEnd(int wait);
++void lorieGpuWait(void);
 +
 +// Experimento (TERMUX_X11_GPU_COPY=1): EXA copia con la GPU cuando origen y destino son AHardwareBuffer (los cuadros
 +// que presentan las apps con nuestro OpenGL, las ventanas y sus marcos). Lo demás sigue con pixman.
@@ -31,7 +32,7 @@ index bb30184..1de07d7 100644
  static LorieBuffer *lorieEnsureGpuSampleable(PixmapPtr pixmap, int8_t type) {
      LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap);
      const LorieBuffer_Desc *desc;
-@@ -121,7 +138,12 @@ static LorieBuffer *lorieEnsureGpuSampleable(PixmapPtr pixmap, int8_t type) {
+@@ -121,7 +139,12 @@ static LorieBuffer *lorieEnsureGpuSampleable(PixmapPtr pixmap, int8_t type) {
  
      desc = LorieBuffer_description(priv->buffer);
      if (desc->type == LORIEBUFFER_REGULAR) {
@@ -45,7 +46,7 @@ index bb30184..1de07d7 100644
          if (desc->type != LORIEBUFFER_REGULAR) {
              // LorieBuffer_convert does not report status but it does not let the type change in the case of error.
              pScreenPtr->ModifyPixmapHeader(pixmap, 0, 0, 0, 0, desc->stride * 4, NULL);
-@@ -1032,6 +1054,7 @@ void *lorieCreatePixmap(__unused ScreenPtr pScreen, int width, int height, __unu
+@@ -1032,6 +1055,7 @@ void *lorieCreatePixmap(__unused ScreenPtr pScreen, int width, int height, __unu
  
  void lorieExaDestroyPixmap(__unused ScreenPtr pScreen, void *driverPriv) {
      LoriePixmapPriv *priv = driverPriv;
@@ -53,7 +54,7 @@ index bb30184..1de07d7 100644
      if (priv->buffer) {
          if (priv->locked)
              LorieBuffer_unlock(priv->buffer);
-@@ -1084,10 +1107,70 @@ void lorieFinishAccess(PixmapPtr pPix, int index) {
+@@ -1084,11 +1108,78 @@ void lorieFinishAccess(PixmapPtr pPix, int index) {
      }
  }
  
@@ -111,21 +112,30 @@ index bb30184..1de07d7 100644
 +    lorieGpuBlit(sx, sy, dx, dy, w, h);
 +}
 +
-+static void lorieDoneGpu(__unused PixmapPtr dst) {
-+    lorieGpuEnd();
++// Si el destino lo lee mutter con su GPU, esperar a que la copia termine; si no (la ventana de la app dentro de su
++// marco), la siguiente copia la hace este mismo contexto, y lorieWaitMarker espera antes de cualquier acceso de la CPU
++static void lorieDoneGpu(PixmapPtr dst) {
++    LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(dst);
++    lorieGpuEnd(priv && priv->exported);
++}
++
++static void lorieWaitMarker(__unused ScreenPtr screen, __unused int marker) {
++    lorieGpuWait();
 +}
 +
  static ExaDriverRec lorieExa = {
          .exa_major = EXA_VERSION_MAJOR, .exa_minor = EXA_VERSION_MINOR, .maxX = 32767, .maxY = 32767,
          .flags = EXA_OFFSCREEN_PIXMAPS | EXA_HANDLES_PIXMAPS, .pixmapPitchAlign = 32,
 -        .PrepareSolid = FalseNoop, .PrepareCopy = FalseNoop, .PrepareComposite = FalseNoop,
+-        .PixmapIsOffscreen = TrueNoop, .WaitMarker = VoidNoop,
 +        .PrepareSolid = FalseNoop,
 +        .PrepareCopy = loriePrepareCopy, .Copy = lorieCopy, .DoneCopy = lorieDoneGpu,
 +        .PrepareComposite = loriePrepareComposite, .Composite = lorieComposite, .DoneComposite = lorieDoneGpu,
-         .PixmapIsOffscreen = TrueNoop, .WaitMarker = VoidNoop,
++        .PixmapIsOffscreen = TrueNoop, .WaitMarker = lorieWaitMarker,
          .PrepareAccess = loriePrepareAccess, .FinishAccess = lorieFinishAccess,
          .CreatePixmap2 = lorieCreatePixmap, .DestroyPixmap = lorieExaDestroyPixmap,
-@@ -1207,7 +1290,7 @@ static int lorieFdsFromPixmap(__unused ScreenPtr screen, PixmapPtr pixmap, int *
+         .ModifyPixmapHeader = lorieModifyPixmapHeader,
+@@ -1207,7 +1298,7 @@ static int lorieFdsFromPixmap(__unused ScreenPtr screen, PixmapPtr pixmap, int *
          ahb = getenv("TERMUX_X11_AHB_PIXMAPS") && !strcmp(getenv("TERMUX_X11_AHB_PIXMAPS"), "1");
      LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap);
      LorieBuffer *buffer = priv && priv->imported ? priv->buffer
@@ -159,10 +169,10 @@ index de8c9a8..eb1bfca 100644
          if (__builtin_available(android 26, *))
 diff --git a/lorie/src/main/cpp/lorie/gpucopy.c b/lorie/src/main/cpp/lorie/gpucopy.c
 new file mode 100644
-index 0000000..5e251f5
+index 0000000..3905aeb
 --- /dev/null
 +++ b/lorie/src/main/cpp/lorie/gpucopy.c
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,145 @@
 +// Ubuntu Móvil: copias entre AHardwareBuffer con la GPU, para los ganchos de EXA (TERMUX_X11_GPU_COPY=1). Contexto
 +// GLES propio del hilo del servidor X (el renderer tiene el suyo en otro hilo), con cada búfer como textura de un
 +// EGLImage y un framebuffer, y glBlitFramebuffer entre ellos. Aparte de InitOutput.c porque las cabeceras de GLES
@@ -290,9 +300,23 @@ index 0000000..5e251f5
 +    }
 +}
 +
-+// KGSL no tiene sincronización implícita: lo que lee después (mutter con su GPU, la CPU) debe ver la copia terminada
-+void lorieGpuEnd(void) {
-+    glFinish();
++// KGSL no tiene sincronización implícita: lo que lee después con otra GPU o con la CPU debe ver la copia terminada.
++// wait: el destino lo lee mutter (exportado). Si no, basta mandar el trabajo (lo siguiente que lo lee es este mismo
++// contexto, en orden) y lorieGpuWait espera antes de que lo toque la CPU.
++static int pending;
++
++void lorieGpuEnd(int wait) {
++    if (wait)
++        glFinish();
++    else
++        glFlush();
++    pending = !wait;
++}
++
++void lorieGpuWait(void) {
++    if (pending)
++        glFinish();
++    pending = 0;
 +}
 diff --git a/lorie/src/main/cpp/recipes/xserver.cmake b/lorie/src/main/cpp/recipes/xserver.cmake
 index 6faa562..ca219ac 100644
