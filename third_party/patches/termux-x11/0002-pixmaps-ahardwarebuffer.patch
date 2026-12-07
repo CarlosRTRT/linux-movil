@@ -1,5 +1,5 @@
 diff --git a/lorie/src/main/cpp/lorie/InitOutput.c b/lorie/src/main/cpp/lorie/InitOutput.c
-index 9922c05..fd66daa 100644
+index 9922c05..bb30184 100644
 --- a/lorie/src/main/cpp/lorie/InitOutput.c
 +++ b/lorie/src/main/cpp/lorie/InitOutput.c
 @@ -105,7 +105,7 @@ static char *documentTag = NULL;
@@ -52,12 +52,14 @@ index 9922c05..fd66daa 100644
          return FALSE;
  
      pvfb->CloseScreen = pScreen->CloseScreen;
-@@ -1186,14 +1198,25 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
+@@ -1186,14 +1198,27 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
  // para usarla como textura. Sin esto les llegaba vacía. El pixmap pasa a memoria dma-heap que Mesa importa.
  static int lorieFdsFromPixmap(__unused ScreenPtr screen, PixmapPtr pixmap, int *fds, uint32_t *strides,
                                uint32_t *offsets, uint64_t *modifier) {
-+    // Experimento (TERMUX_X11_AHB_PIXMAPS=1): el pixmap pasa a AHardwareBuffer. Si una app dibuja en él con la GPU
-+    // (nuestro Mesa con MESA_VK_WSI_SERVER_PIXMAPS=1) y lo presenta a pantalla completa, el flip lo muestra sin copias.
++    // Con TERMUX_X11_AHB_PIXMAPS=1 (la app lo activa) el pixmap pasa a AHardwareBuffer. Los piden así nuestro OpenGL
++    // (gnome-shell, MESA_DRI3_SERVER_PIXMAPS=1) y nuestro Vulkan (MESA_VK_WSI_SERVER_PIXMAPS=1) para dibujar en ellos;
++    // al presentarlos, el flip los muestra sin copias. Los de ventanas (Composite) siguen en dma-heap: el servidor los
++    // copia con la CPU, y leer un AHardwareBuffer con la CPU es más lento.
 +    static int ahb = -1;
 +    if (ahb < 0)
 +        ahb = getenv("TERMUX_X11_AHB_PIXMAPS") && !strcmp(getenv("TERMUX_X11_AHB_PIXMAPS"), "1");

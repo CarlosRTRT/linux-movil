@@ -131,6 +131,12 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/turnip-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo descargar el driver de la GPU (código $c): se reintentará en el próximo arranque")
         }
+        if (gpu && File(root, "root/.gpu-done").exists() && !File(root, "root/.gl-propio-1-done").exists()) {
+            set(Phase.Installing, "Preparando la GPU…") // también llega a instalaciones ya hechas
+            copyAsset("gl-setup.sh", root)
+            val c = proot.shell(root, "bash /root/gl-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
+            if (c != 0) AppLog.add(">> No se pudo descargar el OpenGL de la GPU (código $c): se reintentará en el próximo arranque")
+        }
         if (!File(root, "root/.extras-2-done").exists()) { // también llega a instalaciones ya hechas
             set(Phase.Installing, "Instalando Firefox y el idioma…")
             copyAsset("extras.sh", root)

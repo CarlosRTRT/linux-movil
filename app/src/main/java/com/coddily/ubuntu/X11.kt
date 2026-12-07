@@ -55,6 +55,9 @@ object X11 {
             // congele): sin esto Present copiaba cada cuadro con la CPU. XFCE, glmark2 a pantalla completa: 277 -> 720 FPS
             // y el servidor X de un núcleo al 100 % a ~14 %. Ver docs/presentacion-sin-copias.md (tanda 3).
             put("TERMUX_X11_ASYNC_FLIP", "1")
+            // Los búferes que pide el OpenGL de gnome-shell por DRI3 van en AHardwareBuffer: Android los muestra sin que el
+            // servidor los copie. glmark2 en ventana dentro de GNOME: 1559 -> 1833 FPS, servidor X de 143 % a 99 %.
+            put("TERMUX_X11_AHB_PIXMAPS", "1")
             // Pruebas: variables extra para el servidor X (una por línea, NOMBRE=valor), sin recompilar
             File(rootfs, "root/.x11-env").takeIf { it.exists() }?.readLines()?.forEach { l ->
                 l.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { put(it[0].trim(), it[1].trim()) }
