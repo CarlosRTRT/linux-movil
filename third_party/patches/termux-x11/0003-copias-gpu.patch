@@ -1,0 +1,332 @@
+diff --git a/lorie/src/main/cpp/lorie/InitOutput.c b/lorie/src/main/cpp/lorie/InitOutput.c
+index bb30184..ccc9151 100644
+--- a/lorie/src/main/cpp/lorie/InitOutput.c
++++ b/lorie/src/main/cpp/lorie/InitOutput.c
+@@ -108,11 +108,29 @@ typedef struct {
+     bool flipped, wasLocked, imported, exported, window;
+     void *locked;
+     void *mem;
++    void *gpu; // destino de GPU (gpucopy.c)
+ } LoriePixmapPriv;
+ 
+ #define LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap) (pixmap ? ((LoriePixmapPriv*) exaGetPixmapDriverPrivate(pixmap)) : NULL)
+ #define LORIE_BUFFER_FROM_PIXMAP(pixmap) (pixmap ? ((LoriePixmapPriv*) exaGetPixmapDriverPrivate(pixmap))->buffer : NULL)
+ 
++// gpucopy.c: copias entre AHardwareBuffer con la GPU
++void *lorieGpuTarget(AHardwareBuffer *ahb, void **cache);
++void lorieGpuRelease(void *target);
++void lorieGpuBegin(void *src, void *dst, int alpha);
++void lorieGpuBlit(int sx, int sy, int dx, int dy, int w, int h);
++void lorieGpuEnd(int wait);
++void lorieGpuWait(void);
++
++// Experimento (TERMUX_X11_GPU_COPY=1): EXA copia con la GPU cuando origen y destino son AHardwareBuffer (los cuadros
++// que presentan las apps con nuestro OpenGL, las ventanas y sus marcos). Lo demás sigue con pixman.
++static int lorieGpuCopyOn(void) {
++    static int on = -1;
++    if (on < 0)
++        on = getenv("TERMUX_X11_GPU_COPY") && !strcmp(getenv("TERMUX_X11_GPU_COPY"), "1");
++    return on;
++}
++
+ static LorieBuffer *lorieEnsureGpuSampleable(PixmapPtr pixmap, int8_t type) {
+     LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap);
+     const LorieBuffer_Desc *desc;
+@@ -121,7 +139,12 @@ static LorieBuffer *lorieEnsureGpuSampleable(PixmapPtr pixmap, int8_t type) {
+ 
+     desc = LorieBuffer_description(priv->buffer);
+     if (desc->type == LORIEBUFFER_REGULAR) {
+-        LorieBuffer_convert(priv->buffer, type, AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
++        // 32 bits con alfa real cuando la GPU escribe en él (copias de EXA): en RGBX la GPU no escribe el cuarto byte
++        // y el marco de mutter quedaba transparente. Mismo orden de bytes que RGBX, así que las copias entre los dos
++        // no cambian los colores.
++        int8_t format = type == LORIEBUFFER_AHARDWAREBUFFER && lorieGpuCopyOn() && pixmap->drawable.depth == 32
++                ? AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM : AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
++        LorieBuffer_convert(priv->buffer, type, format);
+         if (desc->type != LORIEBUFFER_REGULAR) {
+             // LorieBuffer_convert does not report status but it does not let the type change in the case of error.
+             pScreenPtr->ModifyPixmapHeader(pixmap, 0, 0, 0, 0, desc->stride * 4, NULL);
+@@ -1032,6 +1055,7 @@ void *lorieCreatePixmap(__unused ScreenPtr pScreen, int width, int height, __unu
+ 
+ void lorieExaDestroyPixmap(__unused ScreenPtr pScreen, void *driverPriv) {
+     LoriePixmapPriv *priv = driverPriv;
++    lorieGpuRelease(priv->gpu);
+     if (priv->buffer) {
+         if (priv->locked)
+             LorieBuffer_unlock(priv->buffer);
+@@ -1084,11 +1108,78 @@ void lorieFinishAccess(PixmapPtr pPix, int index) {
+     }
+ }
+ 
++// Destino u origen de GPU de un pixmap: solo AHardwareBuffer que no sean la pantalla. Con convert, el pixmap de una
++// ventana en memoria normal pasa a AHardwareBuffer (desde ahí lo copia la GPU): así solo cambian las ventanas que
++// reciben cuadros de la GPU, y las que dibuja la CPU (texto, GTK3) no pagan el bloqueo del AHardwareBuffer.
++static void *lorieGpuPixmap(PixmapPtr pix, Bool convert) {
++    LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(pix);
++    const LorieBuffer_Desc *desc;
++    if (!priv || !priv->buffer || priv->mem || pix == pScreenPtr->GetScreenPixmap(pScreenPtr))
++        return NULL;
++    desc = LorieBuffer_description(priv->buffer);
++    if (convert && priv->window && desc->type == LORIEBUFFER_REGULAR)
++        lorieEnsureGpuSampleable(pix, LORIEBUFFER_AHARDWAREBUFFER);
++    if (desc->type != LORIEBUFFER_AHARDWAREBUFFER)
++        return NULL;
++    if (priv->locked) { // la GPU lo escribe: sin mapeo para la CPU (loriePrepareAccess lo bloquea cuando haga falta)
++        LorieBuffer_unlock(priv->buffer);
++        priv->locked = NULL;
++    }
++    return lorieGpuTarget(desc->buffer, &priv->gpu);
++}
++
++static Bool loriePrepareCopy(PixmapPtr src, PixmapPtr dst, __unused int dx, __unused int dy, int alu, Pixel planemask) {
++    void *s, *d;
++    // Profundidad 24: los AHardwareBuffer son RGBX y la GPU no garantiza conservar el alfa de uno de 32 bits
++    if (!lorieGpuCopyOn() || alu != GXcopy || !EXA_PM_IS_SOLID(&dst->drawable, planemask) || src == dst
++        || src->drawable.depth != 24 || dst->drawable.depth != 24
++        || !(s = lorieGpuPixmap(src, FALSE)) || !(d = lorieGpuPixmap(dst, TRUE)))
++        return FALSE;
++    lorieGpuBegin(s, d, FALSE);
++    return TRUE;
++}
++
++static void lorieCopy(__unused PixmapPtr dst, int sx, int sy, int dx, int dy, int w, int h) {
++    lorieGpuBlit(sx, sy, dx, dy, w, h);
++}
++
++// Ventana de 24 bits dentro del marco de 32 de mutter (compPaintChildrenToWindow): PictOpSrc, o PictOpOver con un
++// origen opaco, sin máscara ni transformaciones
++static Bool loriePrepareComposite(int op, PicturePtr sp, PicturePtr mp, PicturePtr dp, PixmapPtr src,
++                                  __unused PixmapPtr mask, PixmapPtr dst) {
++    void *s, *d;
++    if (!lorieGpuCopyOn() || mp || !src || src == dst || (op != PictOpSrc && op != PictOpOver)
++        || sp->format != PICT_x8r8g8b8 || (dp->format != PICT_a8r8g8b8 && dp->format != PICT_x8r8g8b8)
++        || sp->transform || sp->repeat || sp->alphaMap || dp->alphaMap
++        || !(s = lorieGpuPixmap(src, FALSE)) || !(d = lorieGpuPixmap(dst, FALSE)))
++        return FALSE;
++    lorieGpuBegin(s, d, dp->format == PICT_a8r8g8b8);
++    return TRUE;
++}
++
++static void lorieComposite(__unused PixmapPtr dst, int sx, int sy, __unused int mx, __unused int my, int dx, int dy,
++                           int w, int h) {
++    lorieGpuBlit(sx, sy, dx, dy, w, h);
++}
++
++// Si el destino lo lee mutter con su GPU, esperar a que la copia termine; si no (la ventana de la app dentro de su
++// marco), la siguiente copia la hace este mismo contexto, y lorieWaitMarker espera antes de cualquier acceso de la CPU
++static void lorieDoneGpu(PixmapPtr dst) {
++    LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(dst);
++    lorieGpuEnd(priv && priv->exported);
++}
++
++static void lorieWaitMarker(__unused ScreenPtr screen, __unused int marker) {
++    lorieGpuWait();
++}
++
+ static ExaDriverRec lorieExa = {
+         .exa_major = EXA_VERSION_MAJOR, .exa_minor = EXA_VERSION_MINOR, .maxX = 32767, .maxY = 32767,
+         .flags = EXA_OFFSCREEN_PIXMAPS | EXA_HANDLES_PIXMAPS, .pixmapPitchAlign = 32,
+-        .PrepareSolid = FalseNoop, .PrepareCopy = FalseNoop, .PrepareComposite = FalseNoop,
+-        .PixmapIsOffscreen = TrueNoop, .WaitMarker = VoidNoop,
++        .PrepareSolid = FalseNoop,
++        .PrepareCopy = loriePrepareCopy, .Copy = lorieCopy, .DoneCopy = lorieDoneGpu,
++        .PrepareComposite = loriePrepareComposite, .Composite = lorieComposite, .DoneComposite = lorieDoneGpu,
++        .PixmapIsOffscreen = TrueNoop, .WaitMarker = lorieWaitMarker,
+         .PrepareAccess = loriePrepareAccess, .FinishAccess = lorieFinishAccess,
+         .CreatePixmap2 = lorieCreatePixmap, .DestroyPixmap = lorieExaDestroyPixmap,
+         .ModifyPixmapHeader = lorieModifyPixmapHeader,
+@@ -1207,7 +1298,7 @@ static int lorieFdsFromPixmap(__unused ScreenPtr screen, PixmapPtr pixmap, int *
+         ahb = getenv("TERMUX_X11_AHB_PIXMAPS") && !strcmp(getenv("TERMUX_X11_AHB_PIXMAPS"), "1");
+     LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap);
+     LorieBuffer *buffer = priv && priv->imported ? priv->buffer
+-            : lorieEnsureGpuSampleable(pixmap, ahb && !(priv && priv->window) ? LORIEBUFFER_AHARDWAREBUFFER : LORIEBUFFER_FD);
++            : lorieEnsureGpuSampleable(pixmap, ahb && !(priv && priv->window && !lorieGpuCopyOn()) ? LORIEBUFFER_AHARDWAREBUFFER : LORIEBUFFER_FD);
+     if (!buffer || (fds[0] = LorieBuffer_exportFd(buffer, &strides[0], &offsets[0])) < 0)
+         return 0;
+     priv->exported = !priv->imported;
+diff --git a/lorie/src/main/cpp/lorie/buffer.c b/lorie/src/main/cpp/lorie/buffer.c
+index de8c9a8..eb1bfca 100644
+--- a/lorie/src/main/cpp/lorie/buffer.c
++++ b/lorie/src/main/cpp/lorie/buffer.c
+@@ -268,7 +268,7 @@ __LIBC_HIDDEN__ void LorieBuffer_convert(LorieBuffer* buffer, int8_t type, int8_
+     void *data;
+     if (!buffer || buffer->desc.type != LORIEBUFFER_REGULAR
+         || (type != LORIEBUFFER_FD && type != LORIEBUFFER_AHARDWAREBUFFER)
+-        || (format != AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM && format != AHARDWAREBUFFER_FORMAT_B8G8R8A8_UNORM))
++        || (format != AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM && format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM && format != AHARDWAREBUFFER_FORMAT_B8G8R8A8_UNORM))
+         return;
+ 
+     if (type == LORIEBUFFER_FD) {
+@@ -305,7 +305,8 @@ __LIBC_HIDDEN__ void LorieBuffer_convert(LorieBuffer* buffer, int8_t type, int8_
+         buffer->locked = 0;
+     } else {
+         AHardwareBuffer *b = NULL;
+-        AHardwareBuffer_Desc desc = { .width = buffer->desc.width, .height = buffer->desc.height, .format = format, .layers = 1,
++        // Altura a múltiplo de 4, como en dma-heap: Mesa kgsl no importa el búfer sin ese margen
++        AHardwareBuffer_Desc desc = { .width = buffer->desc.width, .height = (buffer->desc.height + 3) & ~3, .format = format, .layers = 1,
+                 .usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER };
+         int err = -1;
+         if (__builtin_available(android 26, *))
+diff --git a/lorie/src/main/cpp/lorie/gpucopy.c b/lorie/src/main/cpp/lorie/gpucopy.c
+new file mode 100644
+index 0000000..3905aeb
+--- /dev/null
++++ b/lorie/src/main/cpp/lorie/gpucopy.c
+@@ -0,0 +1,145 @@
++// Ubuntu Móvil: copias entre AHardwareBuffer con la GPU, para los ganchos de EXA (TERMUX_X11_GPU_COPY=1). Contexto
++// GLES propio del hilo del servidor X (el renderer tiene el suyo en otro hilo), con cada búfer como textura de un
++// EGLImage y un framebuffer, y glBlitFramebuffer entre ellos. Aparte de InitOutput.c porque las cabeceras de GLES
++// chocan con las de OpenGL de escritorio que trae glxserver.h.
++#define EGL_EGLEXT_PROTOTYPES
++#define GL_GLEXT_PROTOTYPES
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++#include <android/hardware_buffer.h>
++#include <android/log.h>
++#include <stdlib.h>
++
++#ifndef GL_READ_FRAMEBUFFER
++#define GL_READ_FRAMEBUFFER 0x8CA8
++#define GL_DRAW_FRAMEBUFFER 0x8CA9
++#endif
++#define log(prio, ...) __android_log_print(ANDROID_LOG_ ## prio, "LorieGpu", __VA_ARGS__)
++
++// libEGL lo exporta desde la API 26; débil para que la biblioteca cargue en versiones anteriores
++__attribute__((weak)) EGLClientBuffer eglGetNativeClientBufferANDROID(const struct AHardwareBuffer *buffer);
++
++typedef struct {
++    AHardwareBuffer *ahb;
++    EGLImageKHR img;
++    GLuint tex, fbo;
++} Target;
++
++static EGLDisplay dpy = EGL_NO_DISPLAY;
++static void (*blit)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
++static int forceAlpha;
++
++static int init(void) {
++    static int ok = -1;
++    EGLConfig cfg;
++    EGLint n;
++    EGLContext ctx;
++    EGLSurface sfc;
++    const EGLint cfgAttr[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
++                               EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE };
++    const EGLint ctxAttr[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
++    const EGLint pbAttr[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
++
++    if (ok >= 0)
++        return ok;
++    ok = 0;
++    dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    if (!eglGetNativeClientBufferANDROID || !eglInitialize(dpy, NULL, NULL) || !eglBindAPI(EGL_OPENGL_ES_API)
++        || !eglChooseConfig(dpy, cfgAttr, &cfg, 1, &n) || n < 1
++        || (ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctxAttr)) == EGL_NO_CONTEXT
++        || (sfc = eglCreatePbufferSurface(dpy, cfg, pbAttr)) == EGL_NO_SURFACE
++        || !eglMakeCurrent(dpy, sfc, sfc, ctx)
++        || !(blit = (void *) eglGetProcAddress("glBlitFramebuffer"))) {
++        log(ERROR, "no se pudo preparar EGL (0x%x): las copias siguen con la CPU", eglGetError());
++        return 0;
++    }
++    log(INFO, "copias entre AHardwareBuffer con la GPU");
++    return ok = 1;
++}
++
++void lorieGpuRelease(void *target) {
++    Target *t = target;
++    if (!t)
++        return;
++    if (t->fbo)
++        glDeleteFramebuffers(1, &t->fbo);
++    if (t->tex)
++        glDeleteTextures(1, &t->tex);
++    if (t->img != EGL_NO_IMAGE_KHR)
++        eglDestroyImageKHR(dpy, t->img);
++    free(t);
++}
++
++// Destino de GPU de un AHardwareBuffer, guardado en *cache (se rehace si el búfer cambió). NULL si no se puede.
++void *lorieGpuTarget(AHardwareBuffer *ahb, void **cache) {
++    Target *t = *cache;
++    const EGLint attr[] = { EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE };
++
++    if (t && t->ahb == ahb)
++        return t;
++    lorieGpuRelease(t);
++    *cache = NULL;
++    if (!ahb || !init() || !(t = calloc(1, sizeof *t)))
++        return NULL;
++
++    t->ahb = ahb;
++    t->img = eglCreateImageKHR(dpy, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, eglGetNativeClientBufferANDROID(ahb), attr);
++    if (t->img == EGL_NO_IMAGE_KHR)
++        goto fail;
++    glGenTextures(1, &t->tex);
++    glBindTexture(GL_TEXTURE_2D, t->tex);
++    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, t->img);
++    glGenFramebuffers(1, &t->fbo);
++    glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
++    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
++    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
++        goto fail;
++    return *cache = t;
++
++fail:
++    log(ERROR, "no se pudo usar el AHardwareBuffer en la GPU (EGL 0x%x, GL 0x%x)", eglGetError(), glGetError());
++    lorieGpuRelease(t);
++    return NULL;
++}
++
++// alpha: el destino tiene canal alfa y el origen no (x8r8g8b8 -> a8r8g8b8): queda opaco, como lo deja pixman
++void lorieGpuBegin(void *src, void *dst, int alpha) {
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, ((Target *) src)->fbo);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ((Target *) dst)->fbo);
++    forceAlpha = alpha;
++}
++
++// Coordenadas de X sin invertir: origen y destino guardan la fila 0 en el mismo lugar
++void lorieGpuBlit(int sx, int sy, int dx, int dy, int w, int h) {
++    blit(sx, sy, sx + w, sy + h, dx, dy, dx + w, dy + h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++    if (forceAlpha) {
++        glEnable(GL_SCISSOR_TEST);
++        glScissor(dx, dy, w, h);
++        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
++        glClearColor(0, 0, 0, 1);
++        glClear(GL_COLOR_BUFFER_BIT);
++        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++        glDisable(GL_SCISSOR_TEST);
++    }
++}
++
++// KGSL no tiene sincronización implícita: lo que lee después con otra GPU o con la CPU debe ver la copia terminada.
++// wait: el destino lo lee mutter (exportado). Si no, basta mandar el trabajo (lo siguiente que lo lee es este mismo
++// contexto, en orden) y lorieGpuWait espera antes de que lo toque la CPU.
++static int pending;
++
++void lorieGpuEnd(int wait) {
++    if (wait)
++        glFinish();
++    else
++        glFlush();
++    pending = !wait;
++}
++
++void lorieGpuWait(void) {
++    if (pending)
++        glFinish();
++    pending = 0;
++}
+diff --git a/lorie/src/main/cpp/recipes/xserver.cmake b/lorie/src/main/cpp/recipes/xserver.cmake
+index 6faa562..ca219ac 100644
+--- a/lorie/src/main/cpp/recipes/xserver.cmake
++++ b/lorie/src/main/cpp/recipes/xserver.cmake
+@@ -287,6 +287,7 @@ add_library(Xlorie SHARED
+         "lorie/InputXKB.c"
+         "lorie/renderer.cpp"
+         "lorie/buffer.c"
++        "lorie/gpucopy.c"
+         "lorie/activity.cpp"
+         "lorie/cmdentrypoint.cpp"
+         "lorie/workqueue.cpp")
