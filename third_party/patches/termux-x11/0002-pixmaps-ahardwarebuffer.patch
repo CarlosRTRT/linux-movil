@@ -1,8 +1,17 @@
 diff --git a/lorie/src/main/cpp/lorie/InitOutput.c b/lorie/src/main/cpp/lorie/InitOutput.c
-index 9922c05..54182c0 100644
+index 9922c05..fd66daa 100644
 --- a/lorie/src/main/cpp/lorie/InitOutput.c
 +++ b/lorie/src/main/cpp/lorie/InitOutput.c
-@@ -642,6 +642,10 @@ static Bool lorieCloseScreen(ScreenPtr pScreen) {
+@@ -105,7 +105,7 @@ static char *documentTag = NULL;
+ 
+ typedef struct {
+     LorieBuffer *buffer;
+-    bool flipped, wasLocked, imported, exported;
++    bool flipped, wasLocked, imported, exported, window;
+     void *locked;
+     void *mem;
+ } LoriePixmapPriv;
+@@ -642,10 +642,16 @@ static Bool lorieCloseScreen(ScreenPtr pScreen) {
      return pScreen->CloseScreen(pScreen);
  }
  
@@ -13,7 +22,13 @@ index 9922c05..54182c0 100644
  void lorieSetWindowPixmap(WindowPtr pWindow, PixmapPtr newPixmap) {
      bool isRoot = pWindow == pScreenPtr->root;
      PixmapPtr oldPixmap = isRoot ? pScreenPtr->GetWindowPixmap(pWindow) : NULL;
-@@ -655,7 +659,10 @@ void lorieSetWindowPixmap(WindowPtr pWindow, PixmapPtr newPixmap) {
+     LoriePixmapPriv *old, *new;
++    if (!isRoot && (new = LORIE_PIXMAP_PRIV_FROM_PIXMAP(newPixmap)))
++        new->window = true; // pixmap de una ventana (Composite): lorieFdsFromPixmap no lo pasa a AHardwareBuffer
+     if (isRoot) {
+         lorieRequestLockTake(); // the renderer locks the root window buffer too
+         old = LORIE_PIXMAP_PRIV_FROM_PIXMAP(oldPixmap);
+@@ -655,7 +661,10 @@ void lorieSetWindowPixmap(WindowPtr pWindow, PixmapPtr newPixmap) {
              old->locked = NULL;
              old->wasLocked = false;
          }
@@ -25,7 +40,7 @@ index 9922c05..54182c0 100644
              LorieBuffer_lock(new->buffer, &new->locked);
              new->wasLocked = false;
          }
-@@ -821,7 +828,10 @@ static Bool lorieScreenInit(ScreenPtr pScreen, unused int argc, unused char **ar
+@@ -821,7 +830,10 @@ static Bool lorieScreenInit(ScreenPtr pScreen, unused int argc, unused char **ar
            || !lorieRandRInit(pScreen)
            || !miPointerInitialize(pScreen, &loriePointerSpriteFuncs, &loriePointerCursorFuncs, TRUE)
            || !fbCreateDefColormap(pScreen)
@@ -37,7 +52,7 @@ index 9922c05..54182c0 100644
          return FALSE;
  
      pvfb->CloseScreen = pScreen->CloseScreen;
-@@ -1186,14 +1196,25 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
+@@ -1186,14 +1198,25 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
  // para usarla como textura. Sin esto les llegaba vacía. El pixmap pasa a memoria dma-heap que Mesa importa.
  static int lorieFdsFromPixmap(__unused ScreenPtr screen, PixmapPtr pixmap, int *fds, uint32_t *strides,
                                uint32_t *offsets, uint64_t *modifier) {
@@ -49,7 +64,7 @@ index 9922c05..54182c0 100644
      LoriePixmapPriv *priv = LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap);
 -    LorieBuffer *buffer = priv && priv->imported ? priv->buffer : lorieEnsureGpuSampleable(pixmap, LORIEBUFFER_FD);
 +    LorieBuffer *buffer = priv && priv->imported ? priv->buffer
-+            : lorieEnsureGpuSampleable(pixmap, ahb ? LORIEBUFFER_AHARDWAREBUFFER : LORIEBUFFER_FD);
++            : lorieEnsureGpuSampleable(pixmap, ahb && !(priv && priv->window) ? LORIEBUFFER_AHARDWAREBUFFER : LORIEBUFFER_FD);
      if (!buffer || (fds[0] = LorieBuffer_exportFd(buffer, &strides[0], &offsets[0])) < 0)
          return 0;
      priv->exported = !priv->imported;
@@ -66,7 +81,7 @@ index 9922c05..54182c0 100644
  }
  
 diff --git a/lorie/src/main/cpp/lorie/buffer.c b/lorie/src/main/cpp/lorie/buffer.c
-index 5acc8b3..1c7049b 100644
+index 0db5858..de8c9a8 100644
 --- a/lorie/src/main/cpp/lorie/buffer.c
 +++ b/lorie/src/main/cpp/lorie/buffer.c
 @@ -95,7 +95,34 @@ __LIBC_HIDDEN__ void LorieBuffer_syncCpuAccess(LorieBuffer* buffer, bool start)
