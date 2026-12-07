@@ -56,6 +56,11 @@ __attribute__((constructor)) static void gpu_select(void) {
 
     if (strcmp(nombre, "gnome-shell") == 0)
         setenv("glx_extension_override", "-GLX_OML_sync_control -GLX_SGI_video_sync -GLX_INTEL_swap_event", 1);
+    else if (propio && strncmp(nombre, "firefox", 7) == 0)
+        // ponytail: con búferes del servidor, el redibujado parcial de Firefox (WebRender) deja basura en la ventana,
+        // aunque la edad del búfer sea 0. Sin la extensión dibuja cuadros enteros. Causa sin aislar; Nautilus y
+        // VS Code se ven bien con ella.
+        setenv("glx_extension_override", "-GLX_EXT_buffer_age", 1);
     else
         unsetenv("glx_extension_override");
 
