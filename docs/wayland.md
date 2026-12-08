@@ -30,6 +30,10 @@ Una pasada de cada uno (7 dic 2026).
 En escenas livianas X11 da más FPS en bruto (muy por encima de los 120 Hz de la pantalla) a costa del doble de CPU; en
 las pesadas Wayland gana en las dos cosas. No medido: latencia de toque a imagen (hace falta una cámara rápida).
 
+Frecuencia: el monitor virtual se crea a la frecuencia máxima de la pantalla (`WxH@120` en el S23 Ultra); sin ella mutter
+usa 60 Hz. Cuadros que SurfaceFlinger mostró de la capa de GNOME con glmark2 terrain: 48/s a 60 Hz, 70–98/s a 120 Hz
+(varía con la temperatura del teléfono; no llega a 120 por la copia y el glFinish de cada cuadro).
+
 Teclado en pantalla: el botón ⌨ abre un teclado compacto (`Teclado.kt`) que flota encima sin mover la vista; se arrastra por ⠿.
 Con la distribución `us+altgr-intl` (la sesión la pone si seguía la `us` de fábrica) escribe ñ, tildes, ¿ ¡ y €.
 
