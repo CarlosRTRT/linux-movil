@@ -30,4 +30,4 @@ Una pasada de cada uno (7 dic 2026).
 En escenas livianas X11 da más FPS en bruto (muy por encima de los 120 Hz de la pantalla) a costa del doble de CPU; en
 las pesadas Wayland gana en las dos cosas. No medido: latencia de toque a imagen (hace falta una cámara rápida).
 
-Pendiente: teclado en pantalla, Xwayland (apps solo de X11), ocultar el indicador de «compartiendo pantalla» de GNOME.
+Pendiente: teclado en pantalla, Xwayland (apps solo de X11).

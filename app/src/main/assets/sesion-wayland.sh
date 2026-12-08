@@ -19,6 +19,38 @@ if [ "$COPIA" != 1 ] && [ -e $M/lib/libmutter-14.so.0 ] && [ "$(cat $M/VERSION 2
   MUTTER_LIB=$M/lib
   echo ">> presentación sin copias"
 fi
+# puente ve GNOME por una sesión de escritorio remoto: GNOME mostraría «compartiendo pantalla» todo el rato y tocar ese
+# indicador la corta (pantalla negra). Una extensión mínima lo oculta.
+X=ubuntu-movil@coddily.com
+mkdir -p /usr/share/gnome-shell/extensions/$X
+printf '%s\n' "{\"uuid\": \"$X\", \"name\": \"Ubuntu Móvil\", \"description\": \"Oculta el indicador de pantalla compartida (la app ve GNOME así)\", \"shell-version\": [\"46\"]}" \
+  > /usr/share/gnome-shell/extensions/$X/metadata.json
+cat > /usr/share/gnome-shell/extensions/$X/extension.js <<'JS'
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+export default class extends Extension {
+    enable() {
+        const i = Main.panel.statusArea.screenSharing;
+        if (!i) return;
+        i._onNewHandle = () => {};
+        i._handles.clear();
+        i.hide();
+    }
+    disable() {
+        delete Main.panel.statusArea.screenSharing?._onNewHandle;
+    }
+}
+JS
+# GNOME deja esta marca al arrancar y la quita al minuto: si sigue ahí cree que la sesión anterior se cayó y apaga las
+# extensiones. Detener el escritorio mata todo de golpe, así que casi siempre queda.
+rm -f "$XDG_RUNTIME_DIR/gnome-shell-disable-extensions"
+E=$(gsettings get org.gnome.shell enabled-extensions)
+case "$E" in
+  *$X*) ;;
+  *"[]") gsettings set org.gnome.shell enabled-extensions "['$X']" ;;
+  *) gsettings set org.gnome.shell enabled-extensions "${E%]}, '$X']" ;;
+esac
 LD_LIBRARY_PATH=$MUTTER_LIB gnome-shell --wayland --headless --virtual-monitor "${TAM:-1920x900}" --no-x11 >/tmp/session.log 2>&1 &
 pipewire >/tmp/pipewire.log 2>&1 &
 sleep 1; wireplumber >/tmp/wireplumber.log 2>&1 &
