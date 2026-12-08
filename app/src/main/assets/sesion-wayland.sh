@@ -51,6 +51,11 @@ case "$E" in
   *"[]") gsettings set org.gnome.shell enabled-extensions "['$X']" ;;
   *) gsettings set org.gnome.shell enabled-extensions "${E%]}, '$X']" ;;
 esac
+# Teclado: con «us» las teclas de la app (WaylandActivity, Teclado.kt) no pueden escribir ñ ni tildes: mutter solo
+# pulsa lo que está en la distribución. us+altgr-intl es igual a us para un teclado físico y además tiene á é í ó ú ü
+# ñ € ¿ « » en AltGr. Solo si sigue la de fábrica: si el usuario eligió otra, se respeta.
+[ "$(gsettings get org.gnome.desktop.input-sources sources)" = "[('xkb', 'us')]" ] &&
+  gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us+altgr-intl')]"
 LD_LIBRARY_PATH=$MUTTER_LIB gnome-shell --wayland --headless --virtual-monitor "${TAM:-1920x900}" --no-x11 >/tmp/session.log 2>&1 &
 pipewire >/tmp/pipewire.log 2>&1 &
 sleep 1; wireplumber >/tmp/wireplumber.log 2>&1 &
