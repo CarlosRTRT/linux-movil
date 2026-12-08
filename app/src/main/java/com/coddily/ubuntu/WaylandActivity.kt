@@ -12,15 +12,17 @@ import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 
 /**
- * Experimento: GNOME en Wayland (mutter sin pantalla) mostrado sin servidor X. Dentro de Ubuntu corre
- * build-support/wayland/puente.c; aquí libvista.so recibe sus cuadros y le devuelve toques y teclas.
- * Se abre (build debug) con: am start -n com.coddily.ubuntu/.MainActivity --ez wayland true
+ * GNOME en Wayland (experimental): mutter sin pantalla, mostrado sin servidor X. Dentro de Ubuntu corre
+ * puente (build-support/wayland/puente.c, lo lanza sesion-wayland.sh); aquí libvista.so recibe sus cuadros y le
+ * devuelve toques y teclas. La abre MainActivity cuando el escritorio arrancó en Wayland ([Desktop.wayland]).
+ * Atrás la cierra; GNOME sigue en marcha.
  */
 class WaylandActivity : Activity() {
     private lateinit var vista: SurfaceView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        actual = java.lang.ref.WeakReference(this)
         vista = SurfaceView(this)
         setContentView(vista)
         WindowCompat.getInsetsController(window, vista).apply {
@@ -89,6 +91,9 @@ class WaylandActivity : Activity() {
 
     companion object {
         init { System.loadLibrary("vista") }
+        private var actual: java.lang.ref.WeakReference<WaylandActivity>? = null
+        /** El escritorio se detuvo: sin él la pantalla no sirve (ver DesktopService.onDestroy). */
+        fun cerrar() { actual?.get()?.let { a -> a.runOnUiThread { a.finish() } } }
         // Mismos números que build-support/wayland/vista.h
         const val TOQUE_BAJA = 2; const val TOQUE_MUEVE = 3; const val TOQUE_SUBE = 4; const val TECLA = 5
         const val PUNTERO = 6; const val BOTON = 7; const val RUEDA = 8

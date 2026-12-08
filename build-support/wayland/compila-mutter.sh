@@ -1,6 +1,7 @@
 #!/bin/bash
 # Compila en el teléfono (Ubuntu, modo rápido) el mutter de Ubuntu con mutter-buferes-app.patch y deja sus
-# librerías en /opt/mutter-propio/lib. Solo la sesión Wayland (sesion.sh) las carga, con LD_LIBRARY_PATH.
+# librerías en /opt/mutter-propio/lib. Solo la sesión Wayland (app/src/main/assets/sesion-wayland.sh) las carga, con LD_LIBRARY_PATH, y solo si
+# VERSION coincide con el libmutter-14-0 instalado.
 # Requisitos: deb-src en /etc/apt/sources.list.d/ubuntu.sources, `sudo apt-get build-dep mutter`,
 # `apt-get source mutter` en /root/src. Uso: bash compila-mutter.sh /ruta/a/mutter-buferes-app.patch
 set -e
@@ -15,4 +16,5 @@ ninja -C build-propio -j8
 # Solo libmutter: cogl y clutter son las del sistema (GObject Introspection las carga por ruta; dos copias traban)
 rm -rf /opt/mutter-propio/lib; mkdir -p /opt/mutter-propio/lib
 cp -a build-propio/src/libmutter-14.so* /opt/mutter-propio/lib/
+dpkg-parsechangelog -S Version > /opt/mutter-propio/VERSION
 ls -la /opt/mutter-propio/lib

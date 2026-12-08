@@ -16,6 +16,8 @@ if [ "$SESION" = gnome ]; then
   # Bus del sistema (lo necesita GNOME); configuración preparada por start.sh
   mkdir -p /run/dbus; rm -f /run/dbus/pid /run/dbus/system_bus_socket
   dbus-daemon --config-file=/etc/dbus-1/proot-system.conf --fork
+  # GNOME en Wayland (experimental): sin servidor X ni gnome-session; sesion-wayland.sh dice READY
+  [ "$PANTALLA" = wayland ] && exec dbus-run-session -- bash /root/sesion-wayland.sh
   dbus-launch --exit-with-session gnome-session --session=ubuntu > /tmp/session.log 2>&1 &
   # GNOME tarda: no decir "listo" hasta que la interfaz exista
   for i in $(seq 180); do grep -q "GNOME Shell started" /tmp/session.log && break; sleep 1; done
