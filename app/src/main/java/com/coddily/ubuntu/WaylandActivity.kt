@@ -1,6 +1,13 @@
 package com.coddily.ubuntu
 
 import android.app.Activity
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.TextView
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -15,16 +22,34 @@ import java.io.File
  * GNOME en Wayland (experimental): mutter sin pantalla, mostrado sin servidor X. Dentro de Ubuntu corre
  * puente (build-support/wayland/puente.c, lo lanza sesion-wayland.sh); aquí libvista.so recibe sus cuadros y le
  * devuelve toques y teclas. La abre MainActivity cuando el escritorio arrancó en Wayland ([Desktop.wayland]).
- * Atrás la cierra; GNOME sigue en marcha.
+ * Teclado en pantalla ([Teclado]): flota encima de la vista, que conserva su tamaño; lo abre el botón ⌨.
+ * Atrás oculta el teclado o, si no está, cierra la vista; GNOME sigue en marcha.
  */
 class WaylandActivity : Activity() {
     private lateinit var vista: SurfaceView
+    private lateinit var teclado: Teclado
+    private lateinit var boton: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         actual = java.lang.ref.WeakReference(this)
         vista = SurfaceView(this)
-        setContentView(vista)
+        teclado = Teclado(this, { sym, baja -> nativeEvento(TECLA, sym, if (baja) 1f else 0f, 0f) }, { muestraTeclado(false) })
+        boton = TextView(this).apply {
+            text = "⌨"; textSize = 20f; gravity = Gravity.CENTER; setTextColor(0xFFFFFFFF.toInt()); alpha = 0.7f
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x99202124.toInt()) }
+            contentDescription = "Teclado"
+            setOnClickListener { muestraTeclado(!teclado.isShown) }
+        }
+        val dp = resources.displayMetrics.density
+        // 44 % del lado largo de la pantalla, centrado abajo (se puede arrastrar por ⠿)
+        val ancho = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 44 / 100
+        setContentView(FrameLayout(this).apply {
+            addView(vista)
+            addView(teclado, FrameLayout.LayoutParams(minOf(ancho, resources.displayMetrics.widthPixels), WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (8 * dp).toInt() })
+            addView(boton, FrameLayout.LayoutParams((40 * dp).toInt(), (40 * dp).toInt(), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, (8 * dp).toInt(), (8 * dp).toInt()) })
+        })
+        muestraTeclado(false)
         WindowCompat.getInsetsController(window, vista).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -43,7 +68,15 @@ class WaylandActivity : Activity() {
     private fun mx(x: Float): Float { val t = nativeTamano(); return x * (t ushr 16) / vista.width }
     private fun my(y: Float): Float { val t = nativeTamano(); return y * (t and 0xffff) / vista.height }
 
+    private fun muestraTeclado(si: Boolean) { teclado.visibility = if (si) View.VISIBLE else View.GONE; boton.alpha = if (si) 1f else 0.7f }
+
+    /** ¿El toque empezó sobre el teclado o su botón? Entonces todo ese gesto es de ellos, no de GNOME. */
+    private var gestoNuestro = false
+    private fun sobre(v: View, e: MotionEvent) = v.isShown && Rect().also { v.getGlobalVisibleRect(it) }.contains(e.rawX.toInt(), e.rawY.toInt())
+
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) gestoNuestro = sobre(teclado, e) || sobre(boton, e)
+        if (gestoNuestro) return super.dispatchTouchEvent(e)
         if (nativeTamano() == 0) return true
         if (e.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) return raton(e)
         val i = e.actionIndex
@@ -79,9 +112,10 @@ class WaylandActivity : Activity() {
         if (e.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) raton(e) else super.dispatchGenericMotionEvent(e)
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.keyCode == KeyEvent.KEYCODE_BACK && teclado.isShown) { if (e.action == KeyEvent.ACTION_UP) muestraTeclado(false); return true }
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
         val sym = ESPECIALES[e.keyCode] ?: e.getUnicodeChar(0).let { c ->
-            if (c == 0) return super.dispatchKeyEvent(e) else if (c < 0x100) c else 0x01000000 or c }
+            if (c == 0) return super.dispatchKeyEvent(e) else Teclado.keysym(c.toChar()) }
         when (e.action) {
             KeyEvent.ACTION_DOWN -> nativeEvento(TECLA, sym, 1f, 0f)
             KeyEvent.ACTION_UP -> nativeEvento(TECLA, sym, 0f, 0f)

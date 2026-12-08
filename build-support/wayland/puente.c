@@ -208,6 +208,9 @@ static gboolean acepta(int fd, GIOCondition cond, gpointer datos) {
         iniciada = TRUE;
         llama(sesion_rd, "org.gnome.Mutter.RemoteDesktop.Session", "Start", NULL, NULL);
         fprintf(stderr, "puente: sesión iniciada\n");
+        /* mutter crea el teclado virtual con la primera tecla y esa se pierde: un Shift suelto lo crea sin escribir */
+        inyecta("NotifyKeyboardKeysym", g_variant_new("(ub)", 0xffe1, TRUE));
+        inyecta("NotifyKeyboardKeysym", g_variant_new("(ub)", 0xffe1, FALSE));
     }
     return G_SOURCE_CONTINUE;
 }
