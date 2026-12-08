@@ -135,6 +135,7 @@ fi
 sonido() { # $1: cómo lanzar como el usuario (runuser con PRoot; nada en modo rápido)
   command -v pulseaudio >/dev/null || return 0
   $1 env XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR HOME=$H pulseaudio --kill 2>/dev/null
+  rm -f "$XDG_RUNTIME_DIR/pulse/pid" # el de una sesión que Android mató: su número ya es de otro proceso y pulseaudio no arranca
   $1 env XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR HOME=$H pulseaudio --daemonize=yes --exit-idle-time=-1 -n \
     -F /etc/pulse/ubuntu-movil.pa --disable-shm=yes --log-target=file:/tmp/pulse.log && echo ">> sonido listo"
 }
