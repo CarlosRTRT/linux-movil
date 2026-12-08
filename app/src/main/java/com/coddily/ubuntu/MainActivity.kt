@@ -337,7 +337,10 @@ class MainActivity : ComponentActivity() {
                     "de 5 a 20 minutos. Usa Wi‑Fi. Puedes salir de la app: seguirá trabajando en segundo plano.")
             } else if (phase == Phase.Ready) {
                 Spacer(Modifier.height(20.dp))
-                Tip(if (Desktop.x11)
+                Tip(if (Desktop.wayland)
+                    "En el escritorio: GNOME recibe los toques como una pantalla táctil. El botón ⌨ abre el teclado " +
+                        "(se mueve arrastrando ⠿). «Atrás» lo oculta y, sin teclado, vuelve aquí; para apagar Ubuntu, «Detener»."
+                else if (Desktop.x11)
                     "En el escritorio: toca para hacer clic y mantén pulsado para el clic derecho. «Atrás» abre el teclado " +
                         "y deslizar tres dedos hacia abajo muestra la barra de teclas (Esc, Ctrl, Alt…). " +
                         "Para volver aquí usa el botón de inicio o recientes; para apagar Ubuntu, «Detener» aquí o en la notificación."
