@@ -421,4 +421,4 @@ no funciona (otro dominio de SELinux); hay que hacerlo desde la propia app.
 | `relink.sh` | convierte los enlaces absolutos en relativos |
 | `xfce-sesion.sh` | sesión XFCE con las variables de `start.sh`; mide panel y escritorio |
 | `sud.c`, `trap.c`, `statloop.c` | Syscall User Dispatch (no disponible), atrapar con seccomp y coste de `stat` |
-| `../traductor/traductor.c`, `../traductor/tr.sh` | el traductor (fase 1) y su lanzador de pruebas |
+| `../traductor/traductor.c`, `../traductor/tr.sh`, `../traductor/prueba-l2s.sh` | el traductor (fase 1), su lanzador de pruebas y la prueba de los enlaces de PRoot `--link2symlink` |
