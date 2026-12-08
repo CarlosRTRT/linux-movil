@@ -4,7 +4,8 @@ Interruptor «GNOME en Wayland» (Ubuntu GNOME con el modo rápido). Sin servido
 dibuja un monitor virtual con la resolución del teléfono; `puente` (build-support/wayland/puente.c) recibe sus cuadros
 por PipeWire (sesión de escritorio remoto de mutter) y se los pasa a la app, que los muestra en una SurfaceView
 (`WaylandActivity`, `libvista.so`) y le devuelve toques, teclas y ratón. Con el mutter parchado
-(`build-support/wayland/compila-mutter.sh`) mutter pinta directo en AHardwareBuffers de la app: sin copias. Las apps
+(`build-support/wayland/compila-mutter.sh`; la sesión baja el de la versión instalada del release `mutter-propio`) mutter
+pinta directo en AHardwareBuffers de la app: sin copias. Las apps
 dibujan con la Adreno (Mesa del sistema, KGSL, `FD_KGSL_ENABLE_DMABUF=1` vía gpu-select.so). Lo lanza
 `DesktopService`, así que Android no congela la sesión al salir de la app.
 
