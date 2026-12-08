@@ -204,6 +204,10 @@ static int canoniza(const char *entrada, int seguir, struct trabajo *w) {
             if (l == 2 && c[0] == '.' && c[1] == '.') { while (k > 0 && w->hecho[k] != '/') k--; w->hecho[k] = 0; continue; }
             if (k + l + 2 >= RUTA) return 0;
             w->hecho[k] = '/'; memcpy(w->hecho + k + 1, c, l); w->hecho[k + 1 + l] = 0;
+            /* La raíz del sistema vista desde Android: es «/». Los enlaces de PRoot --link2symlink (los enlaces duros
+             * de apt: perl, bzip2, locales) apuntan ahí: X -> ../../data/data/<app>/files/rootfs/usr/bin/.l2s.X0001
+             * -> ...0002. Sin esto, el siguiente salto relativo se resolvía desde la ruta de Android y no existía. */
+            if (destraduce(w->hecho, (i64)(k + 1 + l)) == 1) { k = 0; w->hecho[0] = 0; continue; }
             const char *resto = s; while (*resto == '/') resto++;
             if (*resto || seguir) { /* el último componente solo se sigue si se pide */
                 i64 n = S4(SYS_readlinkat, -100, traduce(w->hecho, w->t), w->dest, RUTA - 1);
