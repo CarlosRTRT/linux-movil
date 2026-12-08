@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
             LimiteProcesos.forzarAviso = intent.getBooleanExtra("limite", false)
             avisoProcesos = LimiteProcesos.activo(this)
         }
+        if (intent.getBooleanExtra("wayland", false)) startActivity(Intent(this, WaylandActivity::class.java)) // experimento GNOME en Wayland
         if (intent.getStringExtra("do") == "start") start()
         intent.getStringExtra("host")?.let { cmd -> // comando del lado Android, como la app
             thread {

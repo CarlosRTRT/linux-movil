@@ -1,0 +1,15 @@
+# Prototipo GNOME en Wayland: gnome-shell sin pantalla (monitor virtual) + PipeWire + puente, todo en un bus de sesión.
+# Uso dentro de Ubuntu (modo rápido), con el bus de sistema ya levantado:
+#   setsid dbus-run-session -- bash sesion.sh </dev/null >/dev/null 2>&1 &
+# Después, en la app (debug): am start -n com.coddily.ubuntu/.MainActivity --ez wayland true
+export XDG_RUNTIME_DIR=/tmp/w4run HOME=/home/usuario XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
+export LD_PRELOAD=/usr/local/lib/gpu-select.so
+unset DISPLAY WAYLAND_DISPLAY
+cd /home/usuario
+gnome-shell --wayland --headless --virtual-monitor ${TAM:-1544x720} --no-x11 >/tmp/w4.log 2>&1 &
+pipewire >/tmp/w4-pw.log 2>&1 &
+sleep 1; wireplumber >/tmp/w4-wp.log 2>&1 &
+for i in $(seq 60); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+  --method org.freedesktop.DBus.NameHasOwner org.gnome.Mutter.ScreenCast 2>/dev/null | grep -q true && break; sleep 0.5; done
+sleep 2
+exec ${PUENTE:-/root/w4/puente} >/tmp/w4-puente.log 2>&1
