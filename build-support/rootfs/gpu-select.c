@@ -40,16 +40,22 @@ __attribute__((constructor)) static void gpu_select(void) {
     const char *escritorio = getenv("XDG_CURRENT_DESKTOP");
     // Solo en GNOME: sin compositor (XFCE) el cuadro de la app se copia a la pantalla, que no copia la GPU, y leer
     // un AHardwareBuffer con la CPU es más lento que la memoria de Mesa
+    // Sesión Wayland (build-support/wayland): las apps usan el Mesa del sistema (lfdevs), que en Wayland abre la Adreno
+    // directo y reparte sus búferes como dma-buf (FD_KGSL_ENABLE_DMABUF=1; sin él mutter no puede mostrarlos). El
+    // nuestro solo tiene la plataforma X11; gnome-shell lo sigue usando (pinta sin pantalla).
+    const char *sesion = getenv("XDG_SESSION_TYPE");
+    int wayland = sesion && strcmp(sesion, "wayland") == 0;
     int propio = access(EGL_PROPIO, 4 /* R_OK */) == 0
-            && (strcmp(nombre, "gnome-shell") == 0 || (escritorio && strstr(escritorio, "GNOME")));
+            && (strcmp(nombre, "gnome-shell") == 0 || (!wayland && escritorio && strstr(escritorio, "GNOME")));
 
     setenv("MESA_LOADER_DRIVER_OVERRIDE", "kgsl", 1);
     if (propio) {
         setenv("__GLX_VENDOR_LIBRARY_NAME", "propio", 1);
         setenv("MESA_DRI3_SERVER_PIXMAPS", "1", 1);
         setenv("FD_KGSL_ENABLE_DMABUF", "1", 1);
-    } else if (strcmp(nombre, "gnome-shell") == 0) {
+    } else if (strcmp(nombre, "gnome-shell") == 0 || wayland) {
         setenv("FD_KGSL_ENABLE_DMABUF", "1", 1);
+        unsetenv("__GLX_VENDOR_LIBRARY_NAME"); unsetenv("MESA_DRI3_SERVER_PIXMAPS"); // heredadas de gnome-shell
     } else {
         unsetenv("FD_KGSL_ENABLE_DMABUF"); // las apps quedan como antes
     }
@@ -64,10 +70,10 @@ __attribute__((constructor)) static void gpu_select(void) {
     else
         unsetenv("glx_extension_override");
 
-    if (strncmp(nombre, "firefox", 7) == 0 || strcmp(nombre, "gfxtest") == 0) // gfxtest: su prueba de GPU
-        setenv("__EGL_VENDOR_LIBRARY_FILENAMES", SIN_EGL, 1);
+    if (!wayland && (strncmp(nombre, "firefox", 7) == 0 || strcmp(nombre, "gfxtest") == 0)) // gfxtest: su prueba de GPU
+        setenv("__EGL_VENDOR_LIBRARY_FILENAMES", SIN_EGL, 1); // en Wayland Firefox solo tiene EGL
     else if (propio)
         setenv("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_PROPIO, 1);
-    else if (egl && strcmp(egl, SIN_EGL) == 0)
-        unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES"); // lo que Firefox abra sí tiene EGL
+    else if (egl && (strcmp(egl, SIN_EGL) == 0 || strcmp(egl, EGL_PROPIO) == 0))
+        unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES"); // lo que abra Firefox sí tiene EGL; en Wayland, el de gnome-shell no
 }
