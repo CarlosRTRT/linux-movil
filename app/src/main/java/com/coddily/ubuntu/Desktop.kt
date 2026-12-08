@@ -20,6 +20,7 @@ import androidx.core.app.ServiceCompat
 import java.io.File
 import java.security.SecureRandom
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 import kotlin.random.asKotlinRandom
 
 enum class Phase {
@@ -201,9 +202,11 @@ class DesktopService : Service() {
         if (rapido && !stopped && code == 0 && Desktop.phase != Phase.Ready) {
             Rapido.preparar(this, root, proot)
             copyAsset("sesion-rapida.sh", root)
-            // En Wayland, el monitor virtual con la resolución de la pantalla, en horizontal
-            val real = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(it) }
-            val tam = "${maxOf(real.widthPixels, real.heightPixels)}x${minOf(real.widthPixels, real.heightPixels)}"
+            // En Wayland, el monitor virtual con la resolución y la frecuencia máxima de la pantalla, en horizontal (sin
+            // frecuencia mutter usa 60 Hz: en una pantalla de 120 GNOME se veía a la mitad)
+            val pantalla = getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            val real = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") pantalla.getRealMetrics(it) }
+            val tam = "${maxOf(real.widthPixels, real.heightPixels)}x${minOf(real.widthPixels, real.heightPixels)}@${pantalla.supportedModes.maxOf { it.refreshRate }.roundToInt()}"
             val p = Rapido.proceso(this, root, "TAM=$tam bash /root/sesion-rapida.sh").redirectErrorStream(true).start()
             p.inputStream.bufferedReader().forEachLine(onLine)
             code = p.waitFor()
