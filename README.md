@@ -6,12 +6,12 @@
 
 La idea nació de **Samsung DeX**: conectar el teléfono a un monitor, un teclado y un ratón y tener una PC Linux de verdad para trabajar desde ahí, sin cargar una laptop. Funciona igual en la pantalla del teléfono.
 
-> **Estado: versión 0.1.13, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU (probado en un Xiaomi con MediaTek y GPU Mali). Ver [Compatibilidad](#compatibilidad). Incluye un **[modo rápido experimental](#modo-rápido-el-traductor-sin-proot)** que ejecuta el escritorio sin PRoot.
+> **Estado: versión 0.1.13, temprana.** Probada en un Galaxy S23 Ultra (Adreno 740). **La aceleración por GPU es solo para Adreno** (procesadores Snapdragon); en otras GPU la app usa la CPU (probado en un Xiaomi con MediaTek y GPU Mali). Ver [Compatibilidad](#compatibilidad). Incluye un **[modo rápido experimental](#modo-rápido-el-traductor-sin-proot)** que ejecuta el escritorio sin PRoot y **[GNOME en Wayland](#gnome-en-wayland-experimental)**, sin servidor X.
 
 <details>
 <summary><b>English summary</b></summary>
 
-Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ubuntu XFCE or Kali Linux) on your phone: one app, no root, GPU-accelerated through the Adreno GPU (Mesa freedreno/Turnip), with its own embedded X server (a patched termux-x11) and PRoot as the container. Built for Samsung DeX use. An experimental fast mode runs the desktop without PRoot: an own seccomp-based syscall translator (no ptrace, no root) traps only path syscalls and translates them in-process, with each distro's glibc unmodified (5x faster process spawning, ~20x faster file access; details in [docs/sin-proot.md](docs/sin-proot.md)). GPU acceleration currently works only on Qualcomm Adreno GPUs (tested on an Adreno 740, Galaxy S23 Ultra); other GPUs fall back to CPU rendering (tested on a MediaTek/Mali phone). While debugging GNOME freezes we found a Zink bug in Mesa, reported as [mesa/mesa#17148](https://gitlab.freedesktop.org/mesa/mesa/-/issues/17148). The app itself is in Spanish; the installed systems follow the phone's language. Download the signed APK from [Releases](https://github.com/CarlosRTRT/linux-movil/releases). Technical details are in the sections below (in Spanish). Issues and pull requests are very welcome, especially test reports on other phones and GPUs.
+Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ubuntu XFCE or Kali Linux) on your phone: one app, no root, GPU-accelerated through the Adreno GPU (Mesa freedreno/Turnip), with its own embedded X server (a patched termux-x11) and PRoot as the container. Built for Samsung DeX use. An experimental fast mode runs the desktop without PRoot: an own seccomp-based syscall translator (no ptrace, no root) traps only path syscalls and translates them in-process, with each distro's glibc unmodified (5x faster process spawning, ~20x faster file access; details in [docs/sin-proot.md](docs/sin-proot.md)). GPU acceleration currently works only on Qualcomm Adreno GPUs (tested on an Adreno 740, Galaxy S23 Ultra); other GPUs fall back to CPU rendering (tested on a MediaTek/Mali phone). An experimental Wayland mode runs GNOME without any X server: mutter runs headless and, with a small patch, renders straight into Android hardware buffers that the app presents (1 % idle CPU vs 10 % on X11, 120 Hz; details in [docs/wayland.md](docs/wayland.md)). While debugging GNOME freezes we found a Zink bug in Mesa, reported as [mesa/mesa#17148](https://gitlab.freedesktop.org/mesa/mesa/-/issues/17148). The app itself is in Spanish; the installed systems follow the phone's language. Download the signed APK from [Releases](https://github.com/CarlosRTRT/linux-movil/releases). Technical details are in the sections below (in Spanish). Issues and pull requests are very welcome, especially test reports on other phones and GPUs.
 </details>
 
 ## Qué incluye
@@ -21,6 +21,7 @@ Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ub
 - **Arranque rápido**: XFCE en ~1 s y GNOME en ~4 s (empezó tardando casi un minuto).
 - **Modo rápido (experimental)**: el escritorio corre sin PRoot, con un traductor propio de llamadas al sistema. Lanzar procesos es ~5 veces más rápido y trabajar con archivos ~20 veces; funcionan Firefox, VS Code, compiladores, binarios estáticos y programas en Go. En los tres escritorios. Ver [Modo rápido](#modo-rápido-el-traductor-sin-proot).
 - **Una sola app**: lleva su propio servidor X; no necesitas instalar Termux ni Termux:X11.
+- **GNOME en Wayland (experimental)**: GNOME sin servidor X, dibujado por la GPU directo en la pantalla de Android, a 120 Hz y con un teclado en pantalla propio. En reposo usa 1 % de CPU (10 % en X11) y 40 % menos memoria. Ver [GNOME en Wayland](#gnome-en-wayland-experimental).
 - **Firefox** oficial de Mozilla, usuario normal con `sudo` sin contraseña.
 - **Sonido** por el altavoz o los auriculares del teléfono, también en modo rápido.
 - **En español**, con la zona horaria, la hora (12/24 h) y el idioma del teléfono.
@@ -72,6 +73,8 @@ Android limita los procesos «fantasma» (hijos de una app) a unos 32 y cierra e
 2. Abre la app, elige el escritorio y pulsa **Instalar y empezar**. La primera vez tarda de 5 a 20 minutos; usa Wi-Fi.
 3. En el escritorio: toca para hacer clic, mantén pulsado para el clic derecho, **atrás** abre el teclado y **tres dedos hacia abajo** muestran la barra de teclas (Esc, Ctrl, Alt…).
 4. Para volver a la app usa el botón de inicio o recientes. Para apagar todo, **Detener** en la app o en la notificación.
+
+Con **GNOME en Wayland** el escritorio recibe los toques como una pantalla táctil, el botón **⌨** abre el teclado y **atrás** lo oculta o vuelve a la app.
 
 **Verifica el APK** (SHA-256 del certificado de firma): `41:AF:5D:95:B3:5E:3F:82:15:6B:06:48:8B:61:A6:FF:C1:4D:36:1F:B3:2A:59:09:9E:F7:C6:4C:62:9C:36:4D`
 
@@ -125,6 +128,29 @@ Todo el proceso —qué restricciones tiene Android, cada problema encontrado y 
 - Corre **sin MIT-SHM**: la memoria compartida SysV que crean las apps dentro de PRoot no es legible por el servidor (está fuera de PRoot) y los compositores mostraban ventanas vacías.
 - **Parche propio** ([`third_party/patches/termux-x11/0001-dri3-exportar-pixmaps.patch`](third_party/patches/termux-x11/0001-dri3-exportar-pixmaps.patch)): termux-x11 no implementaba `fds_from_pixmap` de DRI3 ([termux-x11#841](https://github.com/termux/termux-x11/issues/841)), así que los compositores GL (mutter, picom, KWin) recibían texturas vacías. El parche pasa el *pixmap* de la ventana a memoria de `/dev/dma_heap/system` —la que importa el Mesa de la Adreno—, con filas alineadas y la altura redondeada a 4 filas (sin ese margen el OpenGL nativo rechaza la importación sin avisar y la ventana sale vieja o negra), lo exporta como `dma-buf` lineal y sincroniza la caché con `DMA_BUF_IOCTL_SYNC` en cada acceso de la CPU. La idea parte del parche 0015 de [udroid-app](https://github.com/RandomCoderOrg/udroid-app) (MIT), reescrito a medida. Gradle lo aplica solo al submódulo antes de compilar.
 
+### GNOME en Wayland (experimental)
+
+Con el interruptor **«GNOME en Wayland (experimental)»** (requiere GNOME, el modo rápido y una Adreno) no hay servidor X: GNOME usa su propio compositor, mutter, sin pantalla real (`gnome-shell --wayland --headless --virtual-monitor`), y las apps de GNOME le hablan Wayland directamente.
+
+```
+gnome-shell (mutter, monitor virtual WxH@120) ──► AHardwareBuffers de la app ──► SurfaceControl (WaylandActivity)
+        ▲                                                                                  │
+        └──────────── toques, teclas y ratón (RemoteDesktop por D-Bus, vía puente) ◄────────┘
+```
+
+- **Sin copias:** un parche pequeño a `libmutter` ([`mutter-buferes-app.patch`](build-support/wayland/mutter-buferes-app.patch)) hace que mutter dibuje su monitor virtual directo en búferes que reserva la app; Android los muestra tal cual. La sesión descarga el mutter parchado de la versión de Ubuntu instalada (release [`mutter-propio`](https://github.com/CarlosRTRT/linux-movil/releases/tag/mutter-propio)); sin él, los cuadros llegan por PipeWire con una copia.
+- **`puente`** ([`puente.c`](build-support/wayland/puente.c)) abre la sesión de escritorio remoto de mutter, entrega los cuadros a la app e inyecta la entrada.
+- El monitor virtual va a la **frecuencia máxima de la pantalla** (120 Hz en el S23 Ultra) y a su resolución.
+- **Teclado en pantalla propio** ([`Teclado.kt`](app/src/main/java/com/coddily/ubuntu/Teclado.kt)) que flota encima sin mover la vista; escribe ñ, tildes, ¿ ¡ y € (la sesión usa la distribución `us+altgr-intl`).
+
+| S23 Ultra, GNOME | X11 | Wayland |
+|---|---|---|
+| CPU en reposo | 10 % | 1 % |
+| Memoria (PSS) | 450 MB | 278 MB |
+| glmark2 terrain | 307 FPS · 108 % CPU | 337 FPS · 39 % CPU |
+
+Arquitectura, mediciones y pendientes: **[docs/wayland.md](docs/wayland.md)**.
+
 ### La GPU
 
 - **Mesa para contenedores Android** ([lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container)): `freedreno` (OpenGL nativo sobre KGSL) y `Turnip` (Vulkan). Una compilación para Ubuntu 24.04 y otra para Debian testing (la base de Kali). Se descarga al instalar, se verifica su SHA-256 y se **retiene** (`apt-mark hold`) para que una actualización del sistema no la pise.
@@ -175,20 +201,26 @@ app/src/main/java/com/coddily/ubuntu/
   LimiteProcesos.kt  Detección del límite de procesos de Android 12+ (para avisar al usuario)
   X11.kt             Arranque del servidor X integrado y valores de la pantalla
   XServerMain.java   Punto de entrada del servidor X (app_process)
+  WaylandActivity.kt Pantalla de GNOME en Wayland (muestra los búferes con libvista.so) y entrada
+  Teclado.kt         Teclado en pantalla compacto del modo Wayland
 app/src/main/assets/
   start.sh           Arranque de la sesión (se ejecuta dentro del sistema)
   sesion-rapida.sh   Sesión del modo rápido (a través del traductor)
+  sesion-wayland.sh  Sesión de GNOME en Wayland      wayland-setup.sh  PipeWire
+  puente             Puente entre mutter y la app (fuente en build-support/wayland)
   setup*.sh          Instalación de XFCE, GNOME y Kali
   gpu-setup.sh       Mesa para Adreno      extras.sh   sudo, Firefox y español
   audio-setup.sh     PulseAudio (sonido)
   gpu-select.so      Selección de driver por proceso (fuente en build-support/rootfs)
-app/src/main/jniLibs/arm64-v8a/   PRoot, talloc, virgl… (de los paquetes de Termux) y libtraductor.so
+app/src/main/jniLibs/arm64-v8a/   PRoot, talloc, virgl… (de los paquetes de Termux), libtraductor.so y libvista.so
 third_party/termux-x11            Servidor X y pantalla (submódulo)
 third_party/patches/termux-x11    Nuestro parche a termux-x11
 build-support/traductor/          El traductor del modo rápido (traductor.c) y su lanzador de pruebas
 build-support/bench/              Benchmarks y experimentos del modo rápido
+build-support/wayland/            Modo Wayland: parche de mutter, puente.c, vista.c (libvista.so) y compila-mutter.sh
 build-support/                    gpu-select.c y ayudas para compilar en Windows
 docs/sin-proot.md                 Cómo y por qué funciona el modo rápido, con mediciones
+docs/wayland.md                   GNOME en Wayland: arquitectura y mediciones
 ```
 
 ## Compilar
@@ -224,7 +256,7 @@ adb shell am start --activity-single-top -n com.coddily.ubuntu/.MainActivity --e
 adb shell run-as com.coddily.ubuntu cat files/setup.log                                            # registro con hora
 ```
 
-`flavor` acepta `Xfce`, `Gnome` y `Kali`. `--ez rapido true` (o `false`) activa o desactiva el modo rápido sin tocar la pantalla. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` (`/root/.sesion-env` en modo rápido) se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar). `/root/.x11-env` agrega variables al servidor X (una por línea, `NOMBRE=valor`).
+`flavor` acepta `Xfce`, `Gnome` y `Kali`. `--ez rapido true` (o `false`) activa o desactiva el modo rápido sin tocar la pantalla, `--ez wayland true` (o `false`) GNOME en Wayland, y `--ez abrir true` abre la pantalla del escritorio en marcha. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` (`/root/.sesion-env` en modo rápido) se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar). `/root/.x11-env` agrega variables al servidor X (una por línea, `NOMBRE=valor`).
 
 Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está bloqueado cada hilo, y [`build-support/depuracion/pila.c`](build-support/depuracion/pila.c), cargada con `LD_PRELOAD`, hace que con `kill -USR2 <pid>` cada hilo escriba su pila en `/tmp/pila-<pid>.txt` (gdb no sirve en teléfonos cuyo kernel no deja leer la memoria de otro proceso).
 
@@ -235,6 +267,7 @@ Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está b
 - PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo. El modo rápido lo evita, pero es experimental.
 - Chromium no se puede instalar: en Ubuntu es un *snap*, que no funciona sin systemd (VS Code y las demás apps Electron sí funcionan, con GPU).
 - No hay `systemd` ni `snap`.
+- **GNOME en Wayland** es experimental: las apps que solo funcionan en X11 todavía no abren (falta Xwayland) y el teclado de Android (Gboard) no escribe ahí; se usa el teclado propio.
 - En Kali, Firefox sale en inglés; en Ubuntu XFCE, la Terminal y el gestor de archivos tienen los menús en inglés.
 - Probada en Android 17 y 14. En Android 12 y 13 el límite de procesos solo se quita con `adb`.
 
@@ -242,7 +275,7 @@ Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está b
 
 **Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada, en qué está cada hilo del escritorio y del servidor X —sirve para diagnosticar congelamientos— y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
-Siguientes pasos: probar en más dispositivos y otras Adreno, micrófono, la pantalla externa (estilo DeX), y aceleración para GPU Mali (driver panfrost de Mesa).
+Siguientes pasos: probar en más dispositivos y otras Adreno, Xwayland para el modo Wayland, micrófono, la pantalla externa (estilo DeX), y aceleración para GPU Mali (driver panfrost de Mesa).
 
 ## Licencia y créditos
 
