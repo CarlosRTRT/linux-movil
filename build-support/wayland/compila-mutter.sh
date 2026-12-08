@@ -18,3 +18,8 @@ rm -rf /opt/mutter-propio/lib; mkdir -p /opt/mutter-propio/lib
 cp -a build-propio/src/libmutter-14.so* /opt/mutter-propio/lib/
 dpkg-parsechangelog -S Version > /opt/mutter-propio/VERSION
 ls -la /opt/mutter-propio/lib
+# Para publicarlo (la sesión lo descarga del release «mutter-propio» según la versión de libmutter-14-0, sesion-wayland.sh):
+#   cd /tmp && rm -rf pkg && mkdir -p pkg/mutter-propio/lib && cp -a /opt/mutter-propio/lib/libmutter-14.so* pkg/mutter-propio/lib/ &&
+#   rm -rf pkg/mutter-propio/lib/*.p && cp /opt/mutter-propio/VERSION pkg/mutter-propio/ && strip --strip-unneeded pkg/mutter-propio/lib/*.so.0.0.0 &&
+#   F=mutter-propio_$(tr '~+:' '...' < /opt/mutter-propio/VERSION)_arm64.tar.gz && tar --owner=0 --group=0 -czf $F -C pkg mutter-propio &&
+#   sha256sum $F > $F.sha256        # y subir los dos: gh release upload mutter-propio $F $F.sha256

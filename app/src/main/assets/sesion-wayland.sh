@@ -11,10 +11,21 @@ cd "$HOME"
 [ -d /usr/lib/firefox/defaults/pref ] && printf '%s\n' 'pref("gfx.webrender.all", true);' \
   'pref("layers.acceleration.force-enabled", true);' > /usr/lib/firefox/defaults/pref/ubuntu-movil.js
 # Sin copias: un mutter parchado (build-support/wayland/compila-mutter.sh) pinta en búferes que reserva la app. Solo si
-# se compiló para la versión instalada (una actualización de Ubuntu lo deja de lado); si no, cuadros en memfd, con copia.
+# es el de la versión instalada; si no, cuadros en memfd, con copia.
 # COPIA=1 en /root/.sesion-env fuerza la copia (para comparar).
 M=/opt/mutter-propio
-if [ "$COPIA" != 1 ] && [ -e $M/lib/libmutter-14.so.0 ] && [ "$(cat $M/VERSION 2>/dev/null)" = "$(dpkg-query -W -f='${Version}' libmutter-14-0 2>/dev/null)" ]; then
+V=$(dpkg-query -W -f='${Version}' libmutter-14-0 2>/dev/null)
+# Uno por versión de Ubuntu en el release «mutter-propio» del repo: se baja el de la versión instalada si falta (tras
+# una actualización de Ubuntu, en cuanto se publique el suyo). Sin red o sin archivo para esa versión, sigue con copia.
+if [ "$COPIA" != 1 ] && [ -n "$V" ] && [ "$(cat $M/VERSION 2>/dev/null)" != "$V" ]; then
+  U=https://github.com/CarlosRTRT/linux-movil/releases/download/mutter-propio/mutter-propio_$(echo "$V" | tr '~+:' '...')_arm64.tar.gz
+  if curl -fsL --retry 2 -m 120 -o /tmp/mutter.tgz "$U" &&
+     [ "$(curl -fsL -m 20 "$U.sha256" | cut -d' ' -f1)" = "$(sha256sum /tmp/mutter.tgz | cut -d' ' -f1)" ]; then
+    rm -rf $M; tar --no-same-owner -xzf /tmp/mutter.tgz -C /opt && echo ">> mutter sin copias descargado ($V)"
+  fi
+  rm -f /tmp/mutter.tgz
+fi
+if [ "$COPIA" != 1 ] && [ -e $M/lib/libmutter-14.so.0 ] && [ "$(cat $M/VERSION 2>/dev/null)" = "$V" ]; then
   export UBUNTU_MOVIL_BUFERES=/tmp/vista-buf.sock
   MUTTER_LIB=$M/lib
   echo ">> presentación sin copias"
