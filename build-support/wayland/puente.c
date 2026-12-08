@@ -1,7 +1,8 @@
 /*
  * puente: lleva GNOME (mutter sin pantalla, Wayland) a la app de Android.
  *  - Pide a mutter una sesión de escritorio remoto (RemoteDesktop + ScreenCast enlazadas) del monitor virtual.
- *  - Recibe los cuadros por PipeWire en búferes memfd y se los pasa a la app sin copiarlos: el descriptor viaja
+ *  - Recibe los cuadros por PipeWire. Sin copias (mutter con mutter-buferes-app.patch): son dma-bufs de
+ *    AHardwareBuffers de la app y solo se le dice cuál mostrar (por el inodo). Si no, memfd: el descriptor viaja
  *    una vez por SCM_RIGHTS y después solo el número de búfer. Mientras la app lee un cuadro, el búfer no se le
  *    devuelve a PipeWire; si llegan más, se queda solo con el más nuevo.
  *  - Recibe de la app toques, teclas y puntero, y los inyecta con la API RemoteDesktop.
@@ -15,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <gio/gio.h>
@@ -31,7 +33,10 @@ static struct pw_stream *pw_flujo;
 static struct spa_video_info_raw formato;
 static int servidor = -1, cliente = -1;
 static guint fuente_cliente;                 /* vigilancia del socket de la app en el bucle */
-static struct pw_buffer *en_app, *pendiente; /* el que está leyendo la app y el más nuevo en espera */
+/* Búferes que tiene la app (el de pantalla y el nuevo, ver vista.h) y el más nuevo en espera. */
+#define EN_APP_MAX 2
+static struct pw_buffer *en_app[EN_APP_MAX], *pendiente;
+static gboolean iniciada;                    /* la sesión arranca con la primera app: mutter le pide los búferes */
 static uint32_t generacion = 1, app_actual = 1;  /* ids de búfer y número de conexión de la app */
 
 /* Datos por búfer de PipeWire (b->user_data). */
@@ -56,13 +61,22 @@ static void inyecta(const char *metodo, GVariant *args) {
 /* ---------- cuadros hacia la app ---------- */
 static void devuelve(struct pw_buffer *b) { if (b) pw_stream_queue_buffer(pw_flujo, b); }
 
+static int libre_en_app(void) {
+    for (int i = 0; i < EN_APP_MAX; i++) if (!en_app[i]) return i;
+    return -1;
+}
+
 static void manda(struct pw_buffer *b) {
     struct mio *m = b->user_data;
     struct spa_data *d = &b->buffer->datas[0];
+    int dma = d->type == SPA_DATA_DmaBuf;
+    struct stat st = {0};
+    if (dma) fstat(d->fd, &st); /* la app reconoce su AHardwareBuffer por el inodo del dma-buf */
     struct vista_cuadro c = {
         .id = m->id, .ancho = formato.size.width, .alto = formato.size.height, .paso = d->chunk->stride,
-        .desde = d->mapoffset + d->chunk->offset, .tam_mapa = d->mapoffset + d->maxsize, .con_fd = m->enviado_a != app_actual,
-        .formato = formato.format == SPA_VIDEO_FORMAT_BGRA ? VISTA_BGRA : VISTA_BGRX,
+        .desde = d->mapoffset + d->chunk->offset, .tam_mapa = d->mapoffset + d->maxsize,
+        .con_fd = !dma && m->enviado_a != app_actual,
+        .formato = formato.format == SPA_VIDEO_FORMAT_BGRA ? VISTA_BGRA : VISTA_BGRX, .inodo = st.st_ino,
     };
     struct iovec io = { &c, sizeof c };
     char ctl[CMSG_SPACE(sizeof(int))] = {0};
@@ -74,7 +88,7 @@ static void manda(struct pw_buffer *b) {
         memcpy(CMSG_DATA(h), &d->fd, sizeof(int));
     }
     if (sendmsg(cliente, &msg, MSG_NOSIGNAL) < 0) { perror("puente: sendmsg"); devuelve(b); return; } /* la app se fue: lo maneja lee_app */
-    m->enviado_a = app_actual; en_app = b;
+    m->enviado_a = app_actual; en_app[libre_en_app()] = b;
 }
 
 static void al_procesar(void *datos) {
@@ -83,9 +97,9 @@ static void al_procesar(void *datos) {
     struct spa_data *d = &b->buffer->datas[0];
     /* sin píxeles (solo metadatos del cursor) o en otro tipo de memoria: se devuelve */
     static int visto; if (!visto++) fprintf(stderr, "puente: primer búfer tipo %u tamaño %u\n", d->type, d->chunk->size);
-    if (d->type != SPA_DATA_MemFd || !d->chunk->size) { devuelve(b); return; }
-    /* sin app o con la app ocupada se guarda el más nuevo: mutter solo manda cuadros cuando algo cambia */
-    if (cliente < 0 || en_app) { devuelve(pendiente); pendiente = b; return; }
+    if ((d->type != SPA_DATA_MemFd && d->type != SPA_DATA_DmaBuf) || !d->chunk->size) { devuelve(b); return; }
+    /* sin app o con la app llena se guarda el más nuevo: mutter solo manda cuadros cuando algo cambia */
+    if (cliente < 0 || libre_en_app() < 0) { devuelve(pendiente); pendiente = b; return; }
     manda(b);
 }
 
@@ -93,19 +107,44 @@ static void al_agregar(void *datos, struct pw_buffer *b) {
     struct mio *m = g_new0(struct mio, 1); m->id = generacion++; b->user_data = m;
 }
 static void al_quitar(void *datos, struct pw_buffer *b) {
-    if (en_app == b) en_app = NULL;
+    for (int i = 0; i < EN_APP_MAX; i++) if (en_app[i] == b) en_app[i] = NULL;
     if (pendiente == b) pendiente = NULL;
     g_free(b->user_data);
 }
 
 static void al_cambiar_param(void *datos, uint32_t id, const struct spa_pod *param) {
     if (id != SPA_PARAM_Format || !param) return;
+    /* Con dma-buf mutter primero ofrece el modificador sin fijar y luego lo fija (ver vista.h): esperar. */
+    const struct spa_pod_prop *mod = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_modifier);
+    if (mod && (mod->flags & SPA_POD_PROP_FLAG_DONT_FIXATE)) return;
     spa_format_video_raw_parse(param, &formato);
-    fprintf(stderr, "puente: formato %ux%u (%u)\n", formato.size.width, formato.size.height, formato.format);
+    fprintf(stderr, "puente: formato %ux%u (%u) %s\n", formato.size.width, formato.size.height, formato.format,
+            mod ? "dma-buf (sin copias)" : "memfd (con copia)");
     uint8_t mem[256]; struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(mem, sizeof mem);
     const struct spa_pod *p = spa_pod_builder_add_object(&pb, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(1 << SPA_DATA_MemFd));
+        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(1 << (mod ? SPA_DATA_DmaBuf : SPA_DATA_MemFd)));
     pw_stream_update_params(pw_flujo, &p, 1);
+}
+
+/* Formato pedido: BGRx/BGRA de cualquier tamaño; con `lineal`, en dma-buf con modificador LINEAR. */
+static const struct spa_pod *pide_formato(struct spa_pod_builder *pb, int lineal) {
+    struct spa_pod_frame f, c;
+    spa_pod_builder_push_object(pb, &f, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+    spa_pod_builder_add(pb,
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(3, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA),
+        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1280, 720), &SPA_RECTANGLE(1, 1),
+                                                              &SPA_RECTANGLE(8192, 8192)),
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(60, 1), &SPA_FRACTION(0, 1),
+                                                                  &SPA_FRACTION(1000, 1)), 0);
+    if (lineal) {
+        spa_pod_builder_prop(pb, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
+        spa_pod_builder_push_choice(pb, &c, SPA_CHOICE_Enum, 0);
+        spa_pod_builder_long(pb, 0); spa_pod_builder_long(pb, 0); /* DRM_FORMAT_MOD_LINEAR (predeterminado y único) */
+        spa_pod_builder_pop(pb, &c);
+    }
+    return spa_pod_builder_pop(pb, &f);
 }
 
 static const struct pw_stream_events eventos_flujo = {
@@ -117,16 +156,12 @@ static void conecta_pipewire(uint32_t nodo) {
     pw_flujo = pw_stream_new_simple(pw_main_loop_get_loop(pw_bucle), "ubuntu-movil-vista",
                                     pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", NULL),
                                     &eventos_flujo, NULL);
-    uint8_t mem[1024]; struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(mem, sizeof mem);
-    const struct spa_pod *p = spa_pod_builder_add_object(&pb, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(3, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA),
-        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1280, 720), &SPA_RECTANGLE(1, 1),
-                                                              &SPA_RECTANGLE(8192, 8192)),
-        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(60, 1), &SPA_FRACTION(0, 1),
-                                                                  &SPA_FRACTION(1000, 1)));
-    if (pw_stream_connect(pw_flujo, PW_DIRECTION_INPUT, nodo, PW_STREAM_FLAG_AUTOCONNECT, &p, 1) < 0) {
+    uint8_t mem[2048]; struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(mem, sizeof mem);
+    /* Primero sin copias (si mutter tiene el parche y la app reserva búferes); si no, memfd con copia. */
+    const struct spa_pod *p[2]; int n = 0;
+    if (getenv("UBUNTU_MOVIL_BUFERES")) p[n++] = pide_formato(&pb, 1);
+    p[n++] = pide_formato(&pb, 0);
+    if (pw_stream_connect(pw_flujo, PW_DIRECTION_INPUT, nodo, PW_STREAM_FLAG_AUTOCONNECT, p, n) < 0) {
         fprintf(stderr, "puente: no se pudo conectar a PipeWire\n"); exit(1);
     }
 }
@@ -134,7 +169,7 @@ static void conecta_pipewire(uint32_t nodo) {
 /* ---------- eventos desde la app ---------- */
 static void suelta_cliente(void) {
     g_source_remove(fuente_cliente); close(cliente); cliente = -1;
-    devuelve(en_app); en_app = NULL; /* el pendiente se queda para la próxima app */
+    for (int i = 0; i < EN_APP_MAX; i++) { devuelve(en_app[i]); en_app[i] = NULL; } /* el pendiente se queda */
     fprintf(stderr, "puente: la app se desconectó\n");
 }
 
@@ -144,10 +179,9 @@ static gboolean lee_app(int fd, GIOCondition cond, gpointer datos) {
     if (n != sizeof e) { suelta_cliente(); return G_SOURCE_CONTINUE; } /* suelta_cliente ya quitó la fuente */
     switch (e.tipo) {
     case VISTA_LISTO:
-        if (en_app && ((struct mio *)en_app->user_data)->id == e.a) {
-            devuelve(en_app); en_app = NULL;
-            if (pendiente) { struct pw_buffer *b = pendiente; pendiente = NULL; manda(b); }
-        }
+        for (int i = 0; i < EN_APP_MAX; i++)
+            if (en_app[i] && ((struct mio *)en_app[i]->user_data)->id == e.a) { devuelve(en_app[i]); en_app[i] = NULL; }
+        if (pendiente && libre_en_app() >= 0) { struct pw_buffer *b = pendiente; pendiente = NULL; manda(b); }
         break;
     case VISTA_TOQUE_BAJA: inyecta("NotifyTouchDown", g_variant_new("(sudd)", flujo, e.a, (double)e.x, (double)e.y)); break;
     case VISTA_TOQUE_MUEVE: inyecta("NotifyTouchMotion", g_variant_new("(sudd)", flujo, e.a, (double)e.x, (double)e.y)); break;
@@ -170,6 +204,11 @@ static gboolean acepta(int fd, GIOCondition cond, gpointer datos) {
     fprintf(stderr, "puente: app conectada\n");
     fuente_cliente = g_unix_fd_add(cliente, G_IO_IN | G_IO_HUP | G_IO_ERR, lee_app, NULL);
     if (pendiente) { struct pw_buffer *b = pendiente; pendiente = NULL; manda(b); } /* que vea algo enseguida */
+    if (!iniciada) {
+        iniciada = TRUE;
+        llama(sesion_rd, "org.gnome.Mutter.RemoteDesktop.Session", "Start", NULL, NULL);
+        fprintf(stderr, "puente: sesión iniciada\n");
+    }
     return G_SOURCE_CONTINUE;
 }
 
@@ -225,7 +264,6 @@ int main(void) {
     if (bind(servidor, (void *)&dir, sizeof dir) || listen(servidor, 1)) { perror("puente: socket"); return 1; }
     g_unix_fd_add(servidor, G_IO_IN, acepta, NULL);
 
-    llama(sesion_rd, "org.gnome.Mutter.RemoteDesktop.Session", "Start", NULL, NULL);
-    fprintf(stderr, "puente: sesión iniciada, esperando la app en %s\n", VISTA_SOCK);
+    fprintf(stderr, "puente: esperando la app en %s (la sesión arranca cuando se conecte)\n", VISTA_SOCK);
     g_main_loop_run(g_main_loop_new(NULL, FALSE));
 }

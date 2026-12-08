@@ -1,0 +1,162 @@
+diff --git a/src/backends/meta-screen-cast-monitor-stream-src.c b/src/backends/meta-screen-cast-monitor-stream-src.c
+index b13b25d..824dc98 100644
+--- a/src/backends/meta-screen-cast-monitor-stream-src.c
++++ b/src/backends/meta-screen-cast-monitor-stream-src.c
+@@ -711,6 +711,9 @@ stage_paint:
+     }
+ 
+   cogl_framebuffer_flush (framebuffer);
++  /* Ubuntu Móvil: KGSL no tiene sincronización implícita y la app muestra el búfer en cuanto llega. */
++  if (g_getenv ("UBUNTU_MOVIL_BUFERES"))
++    cogl_framebuffer_finish (framebuffer);
+ 
+   return TRUE;
+ }
+diff --git a/src/backends/meta-screen-cast.c b/src/backends/meta-screen-cast.c
+index 0089bc2..fdf342f 100644
+--- a/src/backends/meta-screen-cast.c
++++ b/src/backends/meta-screen-cast.c
+@@ -90,6 +90,26 @@ meta_screen_cast_get_preferred_modifier (MetaScreenCast  *screen_cast,
+   const MetaFormatInfo *format_info;
+   gboolean use_implicit_modifier;
+ 
++  /* Ubuntu Móvil: sin GBM no hay reserva de prueba; los búferes de la app (AHardwareBuffer) son lineales. */
++  if (g_getenv ("UBUNTU_MOVIL_BUFERES"))
++    {
++      guint i;
++
++      for (i = 0; i < modifiers->len; i++)
++        if (g_array_index (modifiers, uint64_t, i) == DRM_FORMAT_MOD_LINEAR)
++          {
++            *preferred_modifier = DRM_FORMAT_MOD_LINEAR;
++            return TRUE;
++          }
++      for (i = 0; i < modifiers->len; i++)
++        if (g_array_index (modifiers, uint64_t, i) == DRM_FORMAT_MOD_INVALID)
++          {
++            *preferred_modifier = DRM_FORMAT_MOD_INVALID;
++            return TRUE;
++          }
++      return FALSE;
++    }
++
+   g_assert (cogl_renderer_is_dma_buf_supported (cogl_renderer));
+ 
+   format_info = meta_format_info_from_cogl_format (format);
+diff --git a/src/backends/native/meta-renderer-native.c b/src/backends/native/meta-renderer-native.c
+index aa76d01..ae9b90b 100644
+--- a/src/backends/native/meta-renderer-native.c
++++ b/src/backends/native/meta-renderer-native.c
+@@ -44,6 +44,8 @@
+ #include <glib-object.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
+ #include <unistd.h>
+ 
+ #include "backends/meta-cursor-tracker-private.h"
+@@ -945,6 +947,85 @@ meta_renderer_native_queue_mode_set_update (MetaRendererNative *renderer_native,
+   meta_kms_update_free (new_kms_update);
+ }
+ 
++/*
++ * Ubuntu Móvil: mutter sin pantalla dentro de una app de Android no tiene GBM. Los dma-bufs del screencast los
++ * reserva la app (AHardwareBuffers que luego muestra sin copiar) y llegan por el socket de $UBUNTU_MOVIL_BUFERES:
++ * pedido {ancho, alto, formato DRM} -> respuesta {paso en bytes, error} + el dma-buf por SCM_RIGHTS.
++ */
++static int
++pide_bufer_a_la_app (int       width,
++                     int       height,
++                     uint32_t  drm_format,
++                     uint32_t *stride)
++{
++  const char *ruta = g_getenv ("UBUNTU_MOVIL_BUFERES");
++  struct sockaddr_un dir = { .sun_family = AF_UNIX };
++  struct { uint32_t ancho, alto, formato; } pedido = { width, height, drm_format };
++  struct { uint32_t paso; int32_t error; } resp = { 0, -1 };
++  char ctl[CMSG_SPACE (sizeof (int))];
++  struct iovec io = { &resp, sizeof resp };
++  struct msghdr msg = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl };
++  struct cmsghdr *h;
++  int s, fd = -1;
++
++  s = socket (AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
++  g_strlcpy (dir.sun_path, ruta, sizeof dir.sun_path);
++  if (s < 0 || connect (s, (struct sockaddr *) &dir, sizeof dir) != 0 ||
++      send (s, &pedido, sizeof pedido, MSG_NOSIGNAL) != sizeof pedido ||
++      recvmsg (s, &msg, MSG_CMSG_CLOEXEC) != sizeof resp)
++    goto fin;
++  h = CMSG_FIRSTHDR (&msg);
++  if (resp.error == 0 && h && h->cmsg_type == SCM_RIGHTS)
++    {
++      memcpy (&fd, CMSG_DATA (h), sizeof fd);
++      *stride = resp.paso;
++    }
++fin:
++  if (s >= 0)
++    close (s);
++  return fd;
++}
++
++static CoglDmaBufHandle *
++crea_dma_buf_de_la_app (MetaRendererNative *renderer_native,
++                        CoglPixelFormat     format,
++                        int                 n_modifiers,
++                        int                 width,
++                        int                 height,
++                        GError            **error)
++{
++  const MetaFormatInfo *format_info = meta_format_info_from_cogl_format (format);
++  uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
++  CoglFramebuffer *dmabuf_fb;
++  CoglDmaBufHandle *dmabuf_handle;
++  uint32_t stride = 0;
++  int fd;
++
++  if (!format_info)
++    {
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Formato %s sin equivalente DRM",
++                   cogl_pixel_format_to_string (format));
++      return NULL;
++    }
++  fd = pide_bufer_a_la_app (width, height, format_info->drm_format, &stride);
++  if (fd < 0)
++    {
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "La app no dio un búfer de %dx%d", width, height);
++      return NULL;
++    }
++  dmabuf_fb = meta_renderer_native_create_dma_buf_framebuffer (renderer_native, fd, width, height, stride, 0,
++                                                               n_modifiers ? &modifier : NULL,
++                                                               format_info->drm_format, error);
++  if (!dmabuf_fb)
++    {
++      close (fd);
++      return NULL;
++    }
++  dmabuf_handle = cogl_dma_buf_handle_new (dmabuf_fb, fd, width, height, stride, 0, 32, NULL, NULL);
++  g_object_unref (dmabuf_fb);
++  return dmabuf_handle;
++}
++
+ static CoglDmaBufHandle *
+ meta_renderer_native_create_dma_buf (CoglRenderer     *cogl_renderer,
+                                      CoglPixelFormat   format,
+@@ -1045,6 +1126,9 @@ meta_renderer_native_create_dma_buf (CoglRenderer     *cogl_renderer,
+       }
+       break;
+     case META_RENDERER_NATIVE_MODE_SURFACELESS:
++      if (g_getenv ("UBUNTU_MOVIL_BUFERES"))
++        return crea_dma_buf_de_la_app (renderer_native, format, n_modifiers, width, height, error);
++      break;
+ #ifdef HAVE_EGL_DEVICE
+     case META_RENDERER_NATIVE_MODE_EGL_DEVICE:
+ #endif
+@@ -1069,6 +1153,7 @@ meta_renderer_native_is_dma_buf_supported (CoglRenderer *cogl_renderer)
+     case META_RENDERER_NATIVE_MODE_GBM:
+       return meta_render_device_is_hardware_accelerated (render_device);
+     case META_RENDERER_NATIVE_MODE_SURFACELESS:
++      return g_getenv ("UBUNTU_MOVIL_BUFERES") != NULL; /* ver pide_bufer_a_la_app */
+ #ifdef HAVE_EGL_DEVICE
+     case META_RENDERER_NATIVE_MODE_EGL_DEVICE:
+ #endif

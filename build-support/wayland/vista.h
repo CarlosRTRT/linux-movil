@@ -6,17 +6,25 @@
 #include <stdint.h>
 
 #define VISTA_SOCK "/tmp/vista.sock"
+/* La app reserva los búferes de mutter (parche mutter-buferes-app.patch) en este otro socket. */
+#define VISTA_SOCK_BUFERES "/tmp/vista-buf.sock"
 
-/* puente -> app: hay un cuadro listo en el búfer `id`. Si `con_fd`, el mensaje trae el memfd del búfer
- * (SCM_RIGHTS) y hay que mapearlo con `tam_mapa` bytes; si no, el búfer ya se mandó antes. Los píxeles
- * (BGRx o BGRA) empiezan en `desde` dentro del mapa. La app responde con VISTA_LISTO cuando terminó de leer. */
-struct vista_cuadro { uint32_t id, ancho, alto, paso, desde, tam_mapa, con_fd, formato; };
+/* puente -> app: hay un cuadro listo en el búfer `id`.
+ *  - Sin copias: `inodo` != 0 es el inodo del dma-buf de un AHardwareBuffer que reservó la app; se muestra tal cual.
+ *  - Con copia (memfd): si `con_fd`, el mensaje trae el memfd (SCM_RIGHTS) y hay que mapearlo con `tam_mapa`
+ *    bytes; si no, ya se mandó antes. Los píxeles (BGRx o BGRA) empiezan en `desde`.
+ * La app responde VISTA_LISTO cuando ya no usa el búfer. Puede tener dos a la vez (el de pantalla y el nuevo). */
+struct vista_cuadro { uint32_t id, ancho, alto, paso, desde, tam_mapa, con_fd, formato; uint64_t inodo; };
 enum { VISTA_BGRX = 0, VISTA_BGRA = 1 };
+
+/* app <- mutter (socket de búferes): pedido de un búfer; respuesta con el paso en bytes y el dma-buf (SCM_RIGHTS). */
+struct vista_pedido { uint32_t ancho, alto, formato_drm; };
+struct vista_respuesta { uint32_t paso; int32_t error; };
 
 /* app -> puente. Coordenadas en píxeles del monitor virtual. */
 struct vista_evento { uint32_t tipo, a; float x, y; };
 enum {
-    VISTA_LISTO = 1,        /* a = id del cuadro ya leído */
+    VISTA_LISTO = 1,        /* a = id del cuadro que la app ya no usa */
     VISTA_TOQUE_BAJA = 2,   /* a = dedo, x, y */
     VISTA_TOQUE_MUEVE = 3,  /* a = dedo, x, y */
     VISTA_TOQUE_SUBE = 4,   /* a = dedo */

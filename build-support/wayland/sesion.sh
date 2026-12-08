@@ -6,7 +6,12 @@ export XDG_RUNTIME_DIR=/tmp/w4run HOME=/home/usuario XDG_SESSION_TYPE=wayland XD
 export LD_PRELOAD=/usr/local/lib/gpu-select.so
 unset DISPLAY WAYLAND_DISPLAY
 cd /home/usuario
-gnome-shell --wayland --headless --virtual-monitor ${TAM:-1544x720} --no-x11 >/tmp/w4.log 2>&1 &
+# Sin copias: mutter parchado (compila-mutter.sh) pide sus búferes a la app; sin él, cuadros en memfd con copia
+if [ -e /opt/mutter-propio/lib/libmutter-14.so.0 ] && [ "$COPIA" != 1 ]; then  # COPIA=1: forzar memfd (para comparar)
+  export UBUNTU_MOVIL_BUFERES=/tmp/vista-buf.sock
+  MUTTER_LIB=/opt/mutter-propio/lib
+fi
+LD_LIBRARY_PATH=$MUTTER_LIB gnome-shell --wayland --headless --virtual-monitor ${TAM:-1544x720} --no-x11 >/tmp/w4.log 2>&1 &
 pipewire >/tmp/w4-pw.log 2>&1 &
 sleep 1; wireplumber >/tmp/w4-wp.log 2>&1 &
 for i in $(seq 60); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
