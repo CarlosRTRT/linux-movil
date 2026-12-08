@@ -16,5 +16,8 @@ pipewire >/tmp/w4-pw.log 2>&1 &
 sleep 1; wireplumber >/tmp/w4-wp.log 2>&1 &
 for i in $(seq 60); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
   --method org.freedesktop.DBus.NameHasOwner org.gnome.Mutter.ScreenCast 2>/dev/null | grep -q true && break; sleep 0.5; done
+# Las apps que se lanzan por D-Bus (Archivos, la terminal) las arranca dbus-daemon con su propio entorno. Sin
+# gnome-session nadie le pasa WAYLAND_DISPLAY (ni el resto): no abrían, y gnome-terminal salía con estado 10.
+WAYLAND_DISPLAY=wayland-0 dbus-update-activation-environment --all
 sleep 2
 exec ${PUENTE:-/root/w4/puente} >/tmp/w4-puente.log 2>&1
