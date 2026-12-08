@@ -147,11 +147,20 @@ static void al_completar(void *ctx, ASurfaceTransactionStats *stats) {
     free(a);
 }
 
-static uint32_t en_pantalla; /* id del cuadro que muestra SurfaceFlinger (solo el hilo de cuadros lo toca) */
+static uint32_t en_pantalla; /* id del cuadro que la app retiene (en pantalla o para mostrar al volver); con candado */
 
-static int muestra_ahb(const struct vista_cuadro *c, AHardwareBuffer *b) {
+static void muestra_ahb(const struct vista_cuadro *c, AHardwareBuffer *b) {
     pthread_mutex_lock(&candado);
-    if (!sc || !ventana) { pthread_mutex_unlock(&candado); return 0; }
+    if (!sc || !ventana) {
+        /* Sin superficie: este cuadro se guarda para mostrarlo al volver y se devuelve el que se tenía. Devolver el
+         * nuevo dejaba mostrar al volver un búfer que mutter ya estaba reusando (pantalla negra) y lo devolvía dos
+         * veces, lo que desordenaba la cuenta de puente hasta trabar la imagen. */
+        uint32_t viejo = en_pantalla != c->id ? en_pantalla : 0;
+        en_pantalla = c->id;
+        pthread_mutex_unlock(&candado);
+        if (viejo) manda(VISTA_LISTO, viejo, 0, 0);
+        return;
+    }
     struct anterior *a = malloc(sizeof *a);
     a->id = en_pantalla != c->id ? en_pantalla : 0; /* redibujar el mismo no suelta nada */
     a->sc = sc; ASurfaceControl_acquire(sc);
@@ -167,7 +176,6 @@ static int muestra_ahb(const struct vista_cuadro *c, AHardwareBuffer *b) {
     ASurfaceTransaction_delete(t);
     en_pantalla = c->id;
     pthread_mutex_unlock(&candado);
-    return 1;
 }
 
 /* ---------- con copia (memfd) ---------- */
@@ -244,7 +252,7 @@ static void *hilo(void *x) {
             if (c.inodo) {
                 AHardwareBuffer *b = busca_ahb(c.inodo);
                 ultimo = c; ultimo_px = NULL;
-                if (!b || !muestra_ahb(&c, b)) manda(VISTA_LISTO, c.id, 0, 0); /* sin superficie: devolverlo ya */
+                if (b) muestra_ahb(&c, b); else manda(VISTA_LISTO, c.id, 0, 0); /* búfer desconocido */
                 continue;
             }
             struct cmsghdr *h = CMSG_FIRSTHDR(&m);
