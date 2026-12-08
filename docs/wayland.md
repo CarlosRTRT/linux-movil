@@ -1,0 +1,33 @@
+# GNOME en Wayland (experimental)
+
+Interruptor «GNOME en Wayland» (Ubuntu GNOME con el modo rápido). Sin servidor X: `gnome-shell --wayland --headless`
+dibuja un monitor virtual con la resolución del teléfono; `puente` (build-support/wayland/puente.c) recibe sus cuadros
+por PipeWire (sesión de escritorio remoto de mutter) y se los pasa a la app, que los muestra en una SurfaceView
+(`WaylandActivity`, `libvista.so`) y le devuelve toques, teclas y ratón. Con el mutter parchado
+(`build-support/wayland/compila-mutter.sh`) mutter pinta directo en AHardwareBuffers de la app: sin copias. Las apps
+dibujan con la Adreno (Mesa del sistema, KGSL, `FD_KGSL_ENABLE_DMABUF=1` vía gpu-select.so). Lo lanza
+`DesktopService`, así que Android no congela la sesión al salir de la app.
+
+Archivos: `assets/sesion-wayland.sh` (la sesión), `assets/wayland-setup.sh` (instala PipeWire), `assets/puente`
+(compilado en Ubuntu 24.04 arm64: `gcc -O2 -o puente puente.c $(pkg-config --cflags --libs libpipewire-0.3 gio-unix-2.0)`).
+
+## Medición: misma sesión GNOME, Wayland contra X11 (termux-x11)
+
+Galaxy S23 Ultra (Adreno 740), modo rápido, pantalla 3088x1440 en ambos, vista en primer plano. CPU = suma de todos los
+procesos de la app (100 % = un núcleo). glmark2-es2 / glmark2-es2-wayland en ventana de 1280x720, 10 s por escena.
+Una pasada de cada uno (7 dic 2026).
+
+| | X11 | Wayland | |
+|---|---|---|---|
+| CPU en reposo | 10 % | 1 % | el servidor X solo ya gasta ~6 % |
+| Memoria (PSS total) | 450 MB | 278 MB | −38 % (≈60 MB son los gsd-* que esta sesión no arranca) |
+| glmark2 build | 2119 FPS · 130 % CPU | 1626 FPS · 64 % CPU | 1,6× más cuadros por CPU |
+| glmark2 texture | 2230 FPS · 140 % | 1579 FPS · 65 % | 1,5× |
+| glmark2 phong | 2273 FPS · 135 % | 1534 FPS · 64 % | 1,4× |
+| glmark2 terrain | 307 FPS · 108 % | 337 FPS · 39 % | +10 % FPS, 3,0× por CPU |
+| glmark2 refract | 363 FPS · 114 % | 398 FPS · 45 % | +10 % FPS, 2,8× por CPU |
+
+En escenas livianas X11 da más FPS en bruto (muy por encima de los 120 Hz de la pantalla) a costa del doble de CPU; en
+las pesadas Wayland gana en las dos cosas. No medido: latencia de toque a imagen (hace falta una cámara rápida).
+
+Pendiente: teclado en pantalla, Xwayland (apps solo de X11), ocultar el indicador de «compartiendo pantalla» de GNOME.

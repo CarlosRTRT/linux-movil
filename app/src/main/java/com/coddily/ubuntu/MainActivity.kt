@@ -186,7 +186,8 @@ class MainActivity : ComponentActivity() {
             avisoProcesos = LimiteProcesos.activo(this)
         }
         if (intent.hasExtra("wayland")) elegirWayland(intent.getBooleanExtra("wayland", false)) // GNOME en Wayland sin tocar la UI
-        if (intent.getBooleanExtra("vista", false)) startActivity(Intent(this, WaylandActivity::class.java)) // su pantalla
+        if (intent.getBooleanExtra("abrir", false)) // la pantalla del escritorio en marcha (Wayland o X11)
+            if (Desktop.wayland) startActivity(Intent(this, WaylandActivity::class.java)) else X11.show(this)
         if (intent.getStringExtra("do") == "start") start()
         intent.getStringExtra("host")?.let { cmd -> // comando del lado Android, como la app
             thread {
