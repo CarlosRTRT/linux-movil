@@ -63,7 +63,10 @@ static int igual(const char *a, const char *b) { while (*a && *a == *b) { a++; b
 /* ¿p es d o empieza por d/ ? */
 static int bajo(const char *p, const char *d) { u64 n = slen(d); return prefijo(p, d) && (p[n] == 0 || p[n] == '/'); }
 static void escribe(const char *s) { S3(SYS_write, 2, s, slen(s)); }
-static void muere(const char *m) { escribe("traductor: "); escribe(m); escribe("\n"); S1(SYS_exit_group, 127); for (;;); }
+static void muere_en(const char *ruta, const char *m) { /* «traductor: <ruta>: <motivo>» y fin */
+    escribe("traductor: "); escribe(ruta); escribe(m); escribe("\n"); S1(SYS_exit_group, 127); for (;;);
+}
+static void muere(const char *m) { muere_en("", m); }
 
 /* ---------- estado (por proceso: se copia con fork) ---------- */
 #define RUTA 4096
@@ -204,6 +207,10 @@ static int canoniza(const char *entrada, int seguir, struct trabajo *w) {
             if (l == 2 && c[0] == '.' && c[1] == '.') { while (k > 0 && w->hecho[k] != '/') k--; w->hecho[k] = 0; continue; }
             if (k + l + 2 >= RUTA) return 0;
             w->hecho[k] = '/'; memcpy(w->hecho + k + 1, c, l); w->hecho[k + 1 + l] = 0;
+            /* La raíz del sistema vista desde Android: es «/». Los enlaces de PRoot --link2symlink (los enlaces duros
+             * de apt: perl, bzip2, locales) apuntan ahí: X -> ../../data/data/<app>/files/rootfs/usr/bin/.l2s.X0001
+             * -> ...0002. Sin esto, el siguiente salto relativo se resolvía desde la ruta de Android y no existía. */
+            if (destraduce(w->hecho, (i64)(k + 1 + l)) == 1) { k = 0; w->hecho[0] = 0; continue; }
             const char *resto = s; while (*resto == '/') resto++;
             if (*resto || seguir) { /* el último componente solo se sigue si se pide */
                 i64 n = S4(SYS_readlinkat, -100, traduce(w->hecho, w->t), w->dest, RUTA - 1);
@@ -480,10 +487,10 @@ struct cargado { u64 base, entry, phdr; u16 phnum; char interp[RUTA]; };
 static void carga(const char *ruta, struct cargado *c) {
     char t[RUTA];
     i64 fd = abre(ruta, t);
-    if (fd < 0) { escribe(ruta); muere(": no se puede abrir"); }
+    if (fd < 0) muere_en(ruta, ": no se puede abrir");
     struct ehdr eh; struct phdr ph[32];
     if (S4(SYS_pread64, fd, &eh, sizeof eh, 0) != sizeof eh || eh.ident[0] != 0x7f || eh.ident[1] != 'E' || eh.machine != 183)
-        { escribe(ruta); muere(": no es un ELF de arm64"); }
+        muere_en(ruta, ": no es un ELF de arm64");
     if (eh.phnum > 32 || S4(SYS_pread64, fd, ph, (u64)eh.phnum * sizeof *ph, eh.phoff) != (i64)(eh.phnum * sizeof *ph))
         muere("cabeceras ELF ilegibles");
     u64 lo = ~0ul, hi = 0; c->interp[0] = 0; c->phdr = 0;
