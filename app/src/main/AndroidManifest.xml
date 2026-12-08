@@ -25,6 +25,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Experimento: GNOME en Wayland sin servidor X (build-support/wayland) -->
+        <activity android:name=".WaylandActivity" android:exported="false" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode" />
         <!-- Pantalla X de termux-x11: la abre nuestra app, sin icono propio en el cajón -->
         <activity android:name="com.termux.x11.MainActivity" tools:node="merge"
             android:icon="@mipmap/ic_launcher" tools:replace="android:icon">

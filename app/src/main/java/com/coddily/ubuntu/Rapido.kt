@@ -19,6 +19,11 @@ object Rapido {
     /** Preferencia del usuario. */
     @Volatile var activado = false
 
+    /** GNOME en Wayland, sin servidor X (experimental; preferencia del usuario). Solo GNOME en modo rápido con GPU:
+     * sesion-wayland.sh, puente (build-support/wayland) y [WaylandActivity]. */
+    @Volatile var wayland = false
+    fun aplicaWayland(f: Flavor) = activado && f == Flavor.Gnome
+
     /** Ubuntu XFCE, Ubuntu GNOME y Kali. */
     fun aplica(f: Flavor) = f == Flavor.Xfce || f == Flavor.Gnome || f == Flavor.Kali
 

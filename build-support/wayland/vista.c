@@ -1,0 +1,308 @@
+/*
+ * libvista.so: la pantalla de GNOME en Wayland dentro de la app (lado Android de puente.c).
+ *
+ * Sin copias: mutter (con mutter-buferes-app.patch) pide sus búferes a este lado por <rootfs>/tmp/vista-buf.sock.
+ * Aquí se reservan como AHardwareBuffer y se le da su dma-buf; mutter dibuja el escritorio en ellos con la GPU y
+ * puente avisa cuál está listo (por el inodo del dma-buf). Se muestra con ASurfaceTransaction: SurfaceFlinger toma
+ * el búfer tal cual y lo escala a la pantalla. Cuando SurfaceFlinger suelta el anterior (su valla de liberación), se
+ * le devuelve a puente.
+ * Con copia (si mutter no tiene el parche): el cuadro llega en memfd y se copia a la Surface.
+ *
+ * Compilar (desde la raíz del repo; API 31 por ASurfaceControl_acquire):
+ *   $NDK/toolchains/llvm/prebuilt/windows-x86_64/bin/clang --target=aarch64-linux-android31 -O2 -shared -fPIC \
+ *     -Wl,-z,max-page-size=16384 -o app/src/main/jniLibs/arm64-v8a/libvista.so build-support/wayland/vista.c \
+ *     -landroid -llog
+ */
+#include <jni.h>
+#include <android/hardware_buffer.h>
+#include <android/log.h>
+#include <android/native_window_jni.h>
+#include <android/surface_control.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include "vista.h"
+
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "vista", __VA_ARGS__)
+#define HAL_BGRA_8888 5 /* formato de gralloc; no está en la NDK pero Qualcomm lo acepta */
+
+static pthread_mutex_t candado = PTHREAD_MUTEX_INITIALIZER; /* protege ventana, sc y geometría */
+static ANativeWindow *ventana;
+static ASurfaceControl *sc;
+static int geo_ancho, geo_alto, geo_formato;
+static volatile int sock = -1;
+static volatile uint32_t mon_ancho, mon_alto;
+static char ruta[108], ruta_buferes[108];
+static struct vista_cuadro ultimo;           /* último cuadro recibido, para redibujarlo en una superficie nueva */
+static const uint8_t *ultimo_px;
+
+static void manda(uint32_t tipo, uint32_t a, float x, float y) {
+    struct vista_evento e = { tipo, a, x, y };
+    if (sock >= 0) send(sock, &e, sizeof e, MSG_NOSIGNAL);
+}
+
+/* ---------- búferes para mutter (AHardwareBuffer) ---------- */
+/* ponytail: tabla fija; mutter pide unos pocos (16 como mucho) y los reusa mientras no cambie el tamaño. */
+#define MAX_AHB 32
+static struct { uint64_t inodo; AHardwareBuffer *b; } ahbs[MAX_AHB];
+static pthread_mutex_t candado_ahb = PTHREAD_MUTEX_INITIALIZER;
+
+static AHardwareBuffer *busca_ahb(uint64_t inodo) {
+    AHardwareBuffer *b = NULL;
+    pthread_mutex_lock(&candado_ahb);
+    for (int i = 0; i < MAX_AHB; i++) if (ahbs[i].b && ahbs[i].inodo == inodo) b = ahbs[i].b;
+    pthread_mutex_unlock(&candado_ahb);
+    return b;
+}
+
+/* El dma-buf de un AHardwareBuffer: la NDK no lo da directo, pero serializa su handle por un socket y el primer fd
+ * es el dma-buf (lineal si el búfer admite CPU). Mismo truco que el parche 0002 de termux-x11. */
+static int dma_buf_de(AHardwareBuffer *b) {
+    int sp[2], fd = -1;
+    char datos[1024], ctl[CMSG_SPACE(sizeof(int) * 16)];
+    struct iovec io = { datos, sizeof datos };
+    struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl };
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp)) return -1;
+    if (AHardwareBuffer_sendHandleToUnixSocket(b, sp[0]) == 0 && recvmsg(sp[1], &m, MSG_CMSG_CLOEXEC) > 0)
+        for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
+            if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+                for (size_t i = 0; i < (c->cmsg_len - CMSG_LEN(0)) / sizeof(int); i++) {
+                    int f = ((int *)CMSG_DATA(c))[i];
+                    if (fd < 0) fd = f; else close(f);
+                }
+    close(sp[0]); close(sp[1]);
+    return fd;
+}
+
+/* Un pedido de mutter: reservar, guardar por inodo y responder con el paso y el dma-buf. */
+static void atiende_pedido(int c) {
+    struct vista_pedido p;
+    struct vista_respuesta r = { 0, -1 };
+    int fd = -1;
+    if (recv(c, &p, sizeof p, 0) != sizeof p) return;
+    AHardwareBuffer_Desc d = {
+        .width = p.ancho, .height = p.alto, .layers = 1, .format = HAL_BGRA_8888, /* XRGB8888/ARGB8888 de DRM */
+        /* CPU_READ_RARELY obliga a que sea lineal; COMPOSER_OVERLAY deja que el HWC lo muestre sin componer */
+        .usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY,
+    };
+    AHardwareBuffer *b = NULL;
+    struct stat st;
+    if (AHardwareBuffer_allocate(&d, &b) == 0 && (fd = dma_buf_de(b)) >= 0 && fstat(fd, &st) == 0) {
+        AHardwareBuffer_describe(b, &d);
+        pthread_mutex_lock(&candado_ahb);
+        int i = 0;
+        while (i < MAX_AHB && ahbs[i].b) i++;
+        if (i == MAX_AHB) { /* ponytail: llena -> se pisa la primera (solo tras muchos cambios de tamaño) */
+            i = 0; AHardwareBuffer_release(ahbs[0].b);
+        }
+        ahbs[i].inodo = st.st_ino; ahbs[i].b = b; b = NULL;
+        pthread_mutex_unlock(&candado_ahb);
+        r.paso = d.stride * 4; r.error = 0;
+        LOG("búfer para mutter %ux%u paso %u inodo %llu", p.ancho, p.alto, r.paso, (unsigned long long)st.st_ino);
+    } else LOG("no se pudo reservar un búfer de %ux%u", p.ancho, p.alto);
+    if (b) AHardwareBuffer_release(b);
+    char ctl[CMSG_SPACE(sizeof(int))] = {0};
+    struct iovec io = { &r, sizeof r };
+    struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1 };
+    if (r.error == 0) {
+        m.msg_control = ctl; m.msg_controllen = sizeof ctl;
+        struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+        h->cmsg_level = SOL_SOCKET; h->cmsg_type = SCM_RIGHTS; h->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(h), &fd, sizeof fd);
+    }
+    sendmsg(c, &m, MSG_NOSIGNAL);
+    if (fd >= 0) close(fd);
+}
+
+static void *hilo_buferes(void *x) {
+    int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    struct sockaddr_un dir = { .sun_family = AF_UNIX };
+    strcpy(dir.sun_path, ruta_buferes); unlink(ruta_buferes);
+    if (bind(s, (void *)&dir, sizeof dir) || listen(s, 4)) { LOG("no se pudo abrir %s", ruta_buferes); return NULL; }
+    for (;;) {
+        int c = accept4(s, NULL, NULL, SOCK_CLOEXEC);
+        if (c < 0) continue;
+        atiende_pedido(c);
+        close(c);
+    }
+}
+
+/* ---------- mostrar sin copias ---------- */
+struct anterior { uint32_t id; ASurfaceControl *sc; };
+
+/* SurfaceFlinger ya mostró el cuadro nuevo: el anterior se devuelve cuando pase su valla de liberación. */
+static void al_completar(void *ctx, ASurfaceTransactionStats *stats) {
+    struct anterior *a = ctx;
+    int valla = ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, a->sc);
+    if (valla >= 0) { struct pollfd p = { valla, POLLIN, 0 }; poll(&p, 1, 1000); close(valla); }
+    if (a->id) manda(VISTA_LISTO, a->id, 0, 0);
+    ASurfaceControl_release(a->sc);
+    free(a);
+}
+
+static uint32_t en_pantalla; /* id del cuadro que la app retiene (en pantalla o para mostrar al volver); con candado */
+
+static void muestra_ahb(const struct vista_cuadro *c, AHardwareBuffer *b) {
+    pthread_mutex_lock(&candado);
+    if (!sc || !ventana) {
+        /* Sin superficie: este cuadro se guarda para mostrarlo al volver y se devuelve el que se tenía. Devolver el
+         * nuevo dejaba mostrar al volver un búfer que mutter ya estaba reusando (pantalla negra) y lo devolvía dos
+         * veces, lo que desordenaba la cuenta de puente hasta trabar la imagen. */
+        uint32_t viejo = en_pantalla != c->id ? en_pantalla : 0;
+        en_pantalla = c->id;
+        pthread_mutex_unlock(&candado);
+        if (viejo) manda(VISTA_LISTO, viejo, 0, 0);
+        return;
+    }
+    struct anterior *a = malloc(sizeof *a);
+    a->id = en_pantalla != c->id ? en_pantalla : 0; /* redibujar el mismo no suelta nada */
+    a->sc = sc; ASurfaceControl_acquire(sc);
+    ARect origen = { 0, 0, c->ancho, c->alto };
+    ARect destino = { 0, 0, ANativeWindow_getWidth(ventana), ANativeWindow_getHeight(ventana) };
+    ASurfaceTransaction *t = ASurfaceTransaction_create();
+    ASurfaceTransaction_setBuffer(t, sc, b, -1); /* mutter ya terminó de dibujar (finish en el parche) */
+    ASurfaceTransaction_setGeometry(t, sc, &origen, &destino, ANATIVEWINDOW_TRANSFORM_IDENTITY);
+    ASurfaceTransaction_setBufferTransparency(t, sc, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
+    ASurfaceTransaction_setVisibility(t, sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+    ASurfaceTransaction_setOnComplete(t, a, al_completar);
+    ASurfaceTransaction_apply(t);
+    ASurfaceTransaction_delete(t);
+    en_pantalla = c->id;
+    pthread_mutex_unlock(&candado);
+}
+
+/* ---------- con copia (memfd) ---------- */
+#define MAX_MAPAS 16
+static struct { uint32_t id, tam; uint8_t *p; } mapas[MAX_MAPAS];
+static int prox_mapa;
+
+static uint8_t *busca_mapa(uint32_t id) {
+    for (int i = 0; i < MAX_MAPAS; i++) if (mapas[i].p && mapas[i].id == id) return mapas[i].p;
+    return NULL;
+}
+static uint8_t *guarda_mapa(uint32_t id, int fd, uint32_t tam) {
+    void *p = mmap(NULL, tam, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) { LOG("mmap falló"); return NULL; }
+    int i = prox_mapa++ % MAX_MAPAS;
+    if (mapas[i].p) munmap(mapas[i].p, mapas[i].tam);
+    mapas[i].id = id; mapas[i].tam = tam; mapas[i].p = p;
+    return p;
+}
+
+/* Copia el cuadro a la ventana. BGRA directo si gralloc lo acepta; si no, RGBX intercambiando canales. */
+static void dibuja(const struct vista_cuadro *c, const uint8_t *px) {
+    pthread_mutex_lock(&candado);
+    if (!ventana) goto fin;
+    if (geo_ancho != (int)c->ancho || geo_alto != (int)c->alto) {
+        geo_formato = ANativeWindow_setBuffersGeometry(ventana, c->ancho, c->alto, HAL_BGRA_8888) == 0
+                    ? HAL_BGRA_8888 : AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+        if (geo_formato != HAL_BGRA_8888)
+            ANativeWindow_setBuffersGeometry(ventana, c->ancho, c->alto, geo_formato);
+        geo_ancho = c->ancho; geo_alto = c->alto;
+        LOG("geometría %ux%u formato %d", c->ancho, c->alto, geo_formato);
+    }
+    ANativeWindow_Buffer b;
+    if (ANativeWindow_lock(ventana, &b, NULL) != 0) {
+        if (geo_formato == HAL_BGRA_8888) { /* gralloc no lo quiso al bloquear: probar RGBX */
+            geo_formato = AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+            ANativeWindow_setBuffersGeometry(ventana, c->ancho, c->alto, geo_formato);
+            LOG("BGRA rechazado, uso RGBX");
+        }
+        goto fin;
+    }
+    uint32_t filas = c->alto < (uint32_t)b.height ? c->alto : (uint32_t)b.height;
+    uint32_t ancho = c->ancho < (uint32_t)b.width ? c->ancho : (uint32_t)b.width;
+    for (uint32_t y = 0; y < filas; y++) {
+        const uint8_t *o = px + (size_t)y * c->paso;
+        uint8_t *d = (uint8_t *)b.bits + (size_t)y * b.stride * 4;
+        if (geo_formato == HAL_BGRA_8888) memcpy(d, o, ancho * 4);
+        else for (uint32_t x = 0; x < ancho; x++, o += 4, d += 4) { d[0] = o[2]; d[1] = o[1]; d[2] = o[0]; d[3] = 255; }
+    }
+    ANativeWindow_unlockAndPost(ventana);
+fin:
+    pthread_mutex_unlock(&candado);
+}
+
+/* ---------- cuadros desde puente ---------- */
+static void *hilo(void *x) {
+    for (;;) {
+        int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        struct sockaddr_un dir = { .sun_family = AF_UNIX };
+        strcpy(dir.sun_path, ruta);
+        if (connect(s, (void *)&dir, sizeof dir) != 0) { close(s); usleep(500000); continue; }
+        LOG("conectado a %s", ruta);
+        memset(mapas, 0, sizeof mapas); /* ponytail: los mapas de la conexión anterior se pierden (raro) */
+        en_pantalla = 0;
+        sock = s;
+        for (;;) {
+            struct vista_cuadro c; int fd = -1;
+            char ctl[CMSG_SPACE(sizeof(int))];
+            struct iovec io = { &c, sizeof c };
+            struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl };
+            if (recvmsg(s, &m, MSG_CMSG_CLOEXEC) != sizeof c) break;
+            mon_ancho = c.ancho; mon_alto = c.alto;
+            if (c.inodo) {
+                AHardwareBuffer *b = busca_ahb(c.inodo);
+                ultimo = c; ultimo_px = NULL;
+                if (b) muestra_ahb(&c, b); else manda(VISTA_LISTO, c.id, 0, 0); /* búfer desconocido */
+                continue;
+            }
+            struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+            if (h && h->cmsg_type == SCM_RIGHTS) memcpy(&fd, CMSG_DATA(h), sizeof fd);
+            uint8_t *p = fd >= 0 ? guarda_mapa(c.id, fd, c.tam_mapa) : busca_mapa(c.id);
+            if (p) { dibuja(&c, p + c.desde); ultimo = c; ultimo_px = p + c.desde; }
+            manda(VISTA_LISTO, c.id, 0, 0);
+        }
+        LOG("puente desconectado");
+        sock = -1; close(s);
+    }
+    return NULL;
+}
+
+JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeIniciar(JNIEnv *env, jclass k, jstring r) {
+    static int iniciado;
+    if (iniciado++) return;
+    const char *c = (*env)->GetStringUTFChars(env, r, NULL);
+    strncpy(ruta, c, sizeof ruta - 1);
+    (*env)->ReleaseStringUTFChars(env, r, c);
+    /* el socket de búferes va al lado: .../tmp/vista.sock -> .../tmp/vista-buf.sock */
+    strcpy(ruta_buferes, ruta);
+    strcpy(strrchr(ruta_buferes, '/'), strrchr(VISTA_SOCK_BUFERES, '/'));
+    pthread_t t;
+    pthread_create(&t, NULL, hilo_buferes, NULL); pthread_detach(t);
+    pthread_create(&t, NULL, hilo, NULL); pthread_detach(t);
+}
+
+JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeSuperficie(JNIEnv *env, jclass k, jobject s) {
+    pthread_mutex_lock(&candado);
+    if (sc) { ASurfaceControl_release(sc); sc = NULL; }
+    if (ventana) ANativeWindow_release(ventana);
+    ventana = s ? ANativeWindow_fromSurface(env, s) : NULL;
+    if (ventana) sc = ASurfaceControl_createFromWindow(ventana, "ubuntu-movil-vista");
+    geo_ancho = geo_alto = 0; /* superficie nueva: volver a fijar geometría */
+    pthread_mutex_unlock(&candado);
+    /* mutter solo manda cuadros cuando algo cambia: la superficie nueva muestra el último que llegó.
+     * ponytail: con copia, ese búfer ya volvió a mutter y puede estar a medio escribir; un cuadro raro hasta el
+     * siguiente. Sin copias el AHardwareBuffer sigue siendo nuestro hasta que SurfaceFlinger lo suelte. */
+    if (!s) return;
+    if (ultimo.inodo) { AHardwareBuffer *b = busca_ahb(ultimo.inodo); if (b) muestra_ahb(&ultimo, b); }
+    else if (ultimo_px) dibuja(&ultimo, ultimo_px);
+}
+
+/* Tamaño del monitor virtual (ancho << 16 | alto); 0 si todavía no llegó ningún cuadro. */
+JNIEXPORT jint JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeTamano(JNIEnv *env, jclass k) {
+    return (jint)(mon_ancho << 16 | mon_alto);
+}
+
+JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeEvento(JNIEnv *env, jclass k, jint tipo, jint a,
+                                                                           jfloat x, jfloat y) {
+    manda(tipo, a, x, y);
+}

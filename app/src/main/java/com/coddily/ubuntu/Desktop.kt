@@ -47,6 +47,8 @@ object Desktop {
     var password = ""
     /** true: la sesión usa el servidor X integrado (se ve con X11.show); false: VNC en el WebView */
     @Volatile var x11 = false
+    /** true: GNOME en Wayland, sin servidor X (se ve con [WaylandActivity]) */
+    @Volatile var wayland = false
 
     fun url() = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&quality=7&compression=0&reconnect=true&show_dot=true&password=$password"
 
@@ -154,10 +156,23 @@ class DesktopService : Service() {
         set(Phase.Starting, "Arrancando ${flavor.title}…")
         copyAsset("start.sh", root)
         copyAsset("gpu-select.so", root)
+        // GNOME en Wayland (experimental): sin servidor X; puente le pasa los cuadros a WaylandActivity
+        Desktop.wayland = rapido && Rapido.wayland && Rapido.aplicaWayland(flavor) && gpu
+        if (Desktop.wayland && !File(root, "root/.wayland-1-done").exists()) {
+            set(Phase.Installing, "Preparando GNOME en Wayland…")
+            copyAsset("wayland-setup.sh", root)
+            val c = proot.shell(root, "bash /root/wayland-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
+            check(c == 0) { "No se pudo preparar GNOME en Wayland (código $c). Revisa los detalles." }
+            set(Phase.Starting, "Arrancando ${flavor.title}…")
+        }
+        if (Desktop.wayland) {
+            copyAsset("sesion-wayland.sh", root)
+            copyAsset("puente", root); File(root, "root/puente").setExecutable(true)
+        }
         // Pantalla: servidor X integrado (termux-x11, GPU nativa). Si no arranca, modo compatible VNC.
-        Desktop.x11 = runCatching { X11.start(this, root, File(filesDir, "x11.log")); X11.awaitReady(root) }
+        Desktop.x11 = !Desktop.wayland && runCatching { X11.start(this, root, File(filesDir, "x11.log")); X11.awaitReady(root) }
             .onFailure { AppLog.add("ERROR X11: $it") }.getOrDefault(false)
-        AppLog.add(if (Desktop.x11) ">> Servidor X integrado listo" else ">> Servidor X no arrancó: modo compatible (VNC)")
+        if (!Desktop.wayland) AppLog.add(if (Desktop.x11) ">> Servidor X integrado listo" else ">> Servidor X no arrancó: modo compatible (VNC)")
         Desktop.password = (1..8).map { "abcdefghjkmnpqrstuvwxyz23456789".random(SecureRandom().asKotlinRandom()) }.joinToString("")
         File(root, "root/.vnc").mkdirs()
         File(root, "root/.vnc/pass.txt").writeText(Desktop.password + "\n")
@@ -165,11 +180,11 @@ class DesktopService : Service() {
         val dm = resources.displayMetrics
         val w = (900 * maxOf(dm.widthPixels, dm.heightPixels) / minOf(dm.widthPixels, dm.heightPixels)) and 1.inv()
         File(root, "root/.vnc/geometry").writeText("${w}x900")
-        if (!Desktop.x11) { // en VNC la GPU solo llega a apps 3D vía virgl (comando gpu)
+        if (!Desktop.x11 && !Desktop.wayland) { // en VNC la GPU solo llega a apps 3D vía virgl (comando gpu)
             val virgl = runCatching { proot.startVirgl(root, File(filesDir, "virgl.log")) }.getOrDefault(false)
             AppLog.add(if (virgl) ">> GPU (virgl) lista" else ">> GPU no disponible: dibujo por CPU")
         }
-        val pantalla = if (Desktop.x11) "x11" else "vnc"
+        val pantalla = if (Desktop.wayland) "wayland" else if (Desktop.x11) "x11" else "vnc"
         // Hora de Ubuntu = la del teléfono: zona horaria y formato 12/24 h
         val tz = java.util.TimeZone.getDefault().id
         val reloj = if (android.text.format.DateFormat.is24HourFormat(this)) "24h" else "12h"
@@ -179,14 +194,17 @@ class DesktopService : Service() {
             AppLog.add(it)
             if (it == "READY") { set(Phase.Ready, "Escritorio en marcha"); Audio.iniciar(root) }
         }
-        rapido = rapido && Desktop.x11 // sin PRoot solo con el servidor X integrado
+        rapido = rapido && (Desktop.x11 || Desktop.wayland) // sin PRoot solo con el servidor X integrado o en Wayland
         var code = proot.shell(root,
             "bash /root/start.sh ${flavor.name.lowercase()} $pantalla $tz $reloj $idioma $ancho ${if (gpu) 1 else 0} ${if (rapido) 1 else 0}", onLine)
         // En modo rápido start.sh solo preparó el sistema (con PRoot): la sesión se lanza aquí, sin PRoot
         if (rapido && !stopped && code == 0 && Desktop.phase != Phase.Ready) {
             Rapido.preparar(this, root, proot)
             copyAsset("sesion-rapida.sh", root)
-            val p = Rapido.proceso(this, root, "bash /root/sesion-rapida.sh").redirectErrorStream(true).start()
+            // En Wayland, el monitor virtual con la resolución de la pantalla, en horizontal
+            val real = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(it) }
+            val tam = "${maxOf(real.widthPixels, real.heightPixels)}x${minOf(real.widthPixels, real.heightPixels)}"
+            val p = Rapido.proceso(this, root, "TAM=$tam bash /root/sesion-rapida.sh").redirectErrorStream(true).start()
             p.inputStream.bufferedReader().forEachLine(onLine)
             code = p.waitFor()
         }
@@ -219,6 +237,7 @@ class DesktopService : Service() {
         Desktop.killAll()
         // Sin escritorio, su pantalla no sirve: cerrarla en vez de dejarla en negro
         com.termux.x11.MainActivity.getInstances().toList().forEach { it.finish() }
+        WaylandActivity.cerrar()
         if (Desktop.phase != Phase.Error) Desktop.phase = Phase.Idle
         Desktop.progress = null
         super.onDestroy()

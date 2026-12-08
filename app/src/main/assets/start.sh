@@ -1,5 +1,6 @@
 SESSION=${1:-xfce}
 # x11: servidor X integrado (termux-x11, lo arranca la app) + GPU nativa. vnc: modo compatible.
+# wayland: GNOME en Wayland sin servidor X (experimental, solo modo rápido; ver sesion-wayland.sh).
 PANTALLA=${2:-vnc}
 ZONA=${3:-}   # zona horaria del teléfono, p. ej. America/Costa_Rica
 RELOJ=${4:-24h}
@@ -39,9 +40,9 @@ mkdir -p $XDG_RUNTIME_DIR /root/.vnc; chown $U: $XDG_RUNTIME_DIR; chmod 700 $XDG
 # Grupos de Android sin nombre en Ubuntu: darles uno para que la terminal no avise
 for g in $(id -G); do grep -q "^[^:]*:[^:]*:$g:" /etc/group || echo "android_$g:x:$g:" >> /etc/group; done
 
-if [ "$PANTALLA" = x11 ]; then
-  export DISPLAY=:0
-  [ -S /tmp/.X11-unix/X0 ] || { echo "ERROR: el servidor X no está en marcha"; exit 1; }
+if [ "$PANTALLA" = x11 ] || [ "$PANTALLA" = wayland ]; then
+  [ "$PANTALLA" = x11 ] && export DISPLAY=:0
+  [ "$PANTALLA" = wayland ] || [ -S /tmp/.X11-unix/X0 ] || { echo "ERROR: el servidor X no está en marcha"; exit 1; }
   if [ $USAR_GPU = 1 ]; then
     # Driver OpenGL nativo de la Adreno (Mesa freedreno/KGSL)
     export MESA_LOADER_DRIVER_OVERRIDE=kgsl; echo ">> GPU Adreno activa"
@@ -60,7 +61,7 @@ if [ "$PANTALLA" = x11 ]; then
   # parpadean (lfdevs/mesa-for-android-container#99; visto en la 740 y en la 644 con GNOME). Sin ella va
   # estable y al mismo ritmo (S23: 270 FPS).
   export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc
-  echo ">> servidor X listo"
+  [ "$PANTALLA" = x11 ] && echo ">> servidor X listo"
 else
   export DISPLAY=:1
   rm -rf /tmp/.X1-lock /tmp/.X11-unix/X1
@@ -113,9 +114,9 @@ chown -R $U: $H/.config
 # `gpu <programa>`: lanza un programa con la GPU del teléfono.
 # x11: driver GL nativo de la Adreno (kgsl), algo más directo que Zink, que es lo que usa GNOME.
 # vnc: virgl (la app arranca su servidor); cada cuadro se copia de vuelta, solo compensa en 3D.
-if [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ]; then
+if [ "$PANTALLA" != vnc ] && [ $USAR_GPU = 1 ]; then
   printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc\nexec "$@"\n' > /usr/local/bin/gpu
-elif [ "$PANTALLA" = x11 ]; then
+elif [ "$PANTALLA" != vnc ]; then
   printf '#!/bin/sh\necho "gpu: este teléfono no tiene una GPU Adreno compatible; se usa la CPU" >&2\nexec "$@"\n' > /usr/local/bin/gpu
 else
   printf '#!/bin/sh\n# Ejecuta un programa con la GPU del teléfono (virgl) si está disponible\n[ -S /tmp/.virgl_test ] && export GALLIUM_DRIVER=virpipe\nexec "$@"\n' > /usr/local/bin/gpu
@@ -142,7 +143,7 @@ sonido() { # $1: cómo lanzar como el usuario (runuser con PRoot; nada en modo r
 modo_rapido() {
   export -p | grep -E '^declare -x (DISPLAY|XDG_[A-Z_]+|GNOME_SHELL_SESSION_MODE|LD_PRELOAD|LANG|LANGUAGE|LC_TIME|MOZ_[A-Z_]+|MESA_[A-Z_]+|LIBGL_ALWAYS_SOFTWARE|FD_MESA_DEBUG|TU_DEBUG|VK_DRIVER_FILES)=' > /tmp/sesion-rapida.env
   [ -n "$ZONA" ] && echo "export TZ=$ZONA" >> /tmp/sesion-rapida.env
-  echo "export SESION=$SESSION" >> /tmp/sesion-rapida.env
+  echo "export SESION=$SESSION PANTALLA=$PANTALLA" >> /tmp/sesion-rapida.env
   echo ">> preparado para el modo rápido"
   exit 0
 }
@@ -150,7 +151,7 @@ modo_rapido() {
 if [ "$SESSION" = gnome ]; then
   # Animaciones solo con la GPU (por CPU/VNC van a tirones). Sin la extensión de iconos de escritorio
   # (corre su propio proceso). Sin bloqueo ni apagado de pantalla.
-  ANIM=false; [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ] && ANIM=true
+  ANIM=false; [ "$PANTALLA" != vnc ] && [ $USAR_GPU = 1 ] && ANIM=true
   O=/usr/share/glib-2.0/schemas/99_ubuntu-movil.gschema.override
   printf '%s\n' '[org.gnome.desktop.interface]' "enable-animations=$ANIM" \
     '[org.gnome.desktop.screensaver]' 'lock-enabled=false' \
@@ -179,11 +180,11 @@ if [ "$SESSION" = gnome ]; then
            services/org.gtk.vfs.UDisks2VolumeMonitor; do
     [ -f /usr/share/dbus-1/$s.service ] && mv /usr/share/dbus-1/$s.service /usr/share/dbus-1/$s.service.off
   done
-  export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu XDG_SESSION_TYPE=x11 GNOME_SHELL_SESSION_MODE=ubuntu
+  export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu XDG_SESSION_TYPE=$([ "$PANTALLA" = wayland ] && echo wayland || echo x11) GNOME_SHELL_SESSION_MODE=ubuntu
   # GNOME y las apps dibujan con kgsl (GL nativo de la Adreno). gpu-select.so ajusta cada proceso: a
   # gnome-shell le activa la importación de dmabuf (las ventanas del servidor X) y le oculta las
   # extensiones de vblank.
-  if [ "$PANTALLA" = x11 ] && [ $USAR_GPU = 1 ]; then
+  if [ "$PANTALLA" != vnc ] && [ $USAR_GPU = 1 ]; then
     mv /root/gpu-select.so /usr/local/lib/gpu-select.so
     export LD_PRELOAD=/usr/local/lib/gpu-select.so
   else

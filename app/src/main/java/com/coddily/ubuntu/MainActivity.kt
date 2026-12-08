@@ -149,13 +149,17 @@ class MainActivity : ComponentActivity() {
         if (Desktop.phase == Phase.Idle) // no cambiar de escritorio con uno en marcha
             Desktop.flavor = runCatching { Flavor.valueOf(prefs.getString("flavor", null)!!) }.getOrDefault(Flavor.Xfce)
         rapido = prefs.getBoolean("rapido", false); Rapido.activado = rapido
+        wayland = prefs.getBoolean("wayland", false); Rapido.wayland = wayland
         debugHook(intent)
         addOnNewIntentListener { debugHook(it) } // también con la app ya abierta
         setContent {
             MaterialTheme(colorScheme = Scheme) { Surface(Modifier.fillMaxSize()) {
                 var viewer by remember { mutableStateOf(false) }
-                // Servidor X integrado: su propia pantalla (termux-x11). VNC: nuestro visor web.
-                val open = { if (Desktop.x11) X11.show(this) else viewer = true }
+                // Wayland: WaylandActivity. Servidor X integrado: su propia pantalla (termux-x11). VNC: nuestro visor web.
+                val open = {
+                    if (Desktop.wayland) startActivity(Intent(this, WaylandActivity::class.java))
+                    else if (Desktop.x11) X11.show(this) else viewer = true
+                }
                 // Solo justo después de Iniciar: al volver a la app se queda aquí (Abrir / Detener)
                 LaunchedEffect(Desktop.phase) {
                     if (Desktop.phase == Phase.Ready && Desktop.openWhenReady) { Desktop.openWhenReady = false; open() }
@@ -181,6 +185,9 @@ class MainActivity : ComponentActivity() {
             LimiteProcesos.forzarAviso = intent.getBooleanExtra("limite", false)
             avisoProcesos = LimiteProcesos.activo(this)
         }
+        if (intent.hasExtra("wayland")) elegirWayland(intent.getBooleanExtra("wayland", false)) // GNOME en Wayland sin tocar la UI
+        if (intent.getBooleanExtra("abrir", false)) // la pantalla del escritorio en marcha (Wayland o X11)
+            if (Desktop.wayland) startActivity(Intent(this, WaylandActivity::class.java)) else X11.show(this)
         if (intent.getStringExtra("do") == "start") start()
         intent.getStringExtra("host")?.let { cmd -> // comando del lado Android, como la app
             thread {
@@ -225,6 +232,13 @@ class MainActivity : ComponentActivity() {
     private fun elegirRapido(on: Boolean) {
         rapido = on; Rapido.activado = on
         prefs.edit().putBoolean("rapido", on).apply()
+    }
+
+    /** GNOME en Wayland (experimental): ver [Rapido.wayland]. Se aplica al próximo arranque del escritorio. */
+    private var wayland by mutableStateOf(false)
+    private fun elegirWayland(on: Boolean) {
+        wayland = on; Rapido.wayland = on
+        prefs.edit().putBoolean("wayland", on).apply()
     }
 
     @Composable
@@ -272,6 +286,10 @@ class MainActivity : ComponentActivity() {
                 if (Rapido.aplica(Desktop.flavor)) {
                     Spacer(Modifier.height(10.dp))
                     RapidoOption()
+                    if (rapido && Rapido.aplicaWayland(Desktop.flavor)) {
+                        Spacer(Modifier.height(10.dp))
+                        WaylandOption()
+                    }
                 }
                 Spacer(Modifier.height(20.dp))
             }
@@ -427,6 +445,27 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(Modifier.width(12.dp))
                 Switch(checked = rapido, onCheckedChange = null)
+            }
+        }
+    }
+
+    @Composable
+    private fun WaylandOption() {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(value = wayland, role = Role.Switch, onValueChange = ::elegirWayland),
+        ) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("GNOME en Wayland (experimental)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Sin servidor X: GNOME y sus apps dibujan directo con la GPU. " +
+                        "Las apps solo de X11 todavía no abren.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = wayland, onCheckedChange = null)
             }
         }
     }
