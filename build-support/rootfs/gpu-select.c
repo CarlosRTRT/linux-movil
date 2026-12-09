@@ -86,15 +86,17 @@ __attribute__((constructor)) static void gpu_select(void) {
 /* Ver arriba (Xwayland en GNOME): la sesión no la administra systemd. -61 = -ENODATA */
 int sd_pid_get_user_unit(int pid, char **unit) { (void)pid; (void)unit; return -61; }
 
-/* Apps X11 en la sesión Wayland: Xwayland no tiene glamor ni DRI3 (le falta un dispositivo DRM: la Adreno está en
- * /dev/kgsl) y el GLX de kgsl cierra la conexión (XIO error 25) en vez de caer a software. Sin forzar kgsl, Mesa usa
- * llvmpipe y la app abre (glmark2 build: ~290 FPS). Toda app GLX abre la pantalla con XOpenDisplay antes de iniciar GL;
- * las Wayland no la llaman y siguen con la Adreno. gnome-shell también se conecta (es el gestor de ventanas de
- * Xwayland), pero ya cargó su driver. ponytail: con glamor sobre KGSL las apps X11 tendrían GPU; no existe aún. */
+/* Apps X11 en la sesión Wayland con el Xwayland de Ubuntu: no tiene glamor ni DRI3 (le falta un dispositivo DRM: la
+ * Adreno está en /dev/kgsl) y el GLX de kgsl cierra la conexión (XIO error 25) en vez de caer a software. Sin forzar
+ * kgsl, Mesa usa llvmpipe y la app abre (glmark2 build: ~290 FPS). Toda app GLX abre la pantalla con XOpenDisplay antes
+ * de iniciar GL; las Wayland no la llaman y siguen con la Adreno. gnome-shell también se conecta (es el gestor de
+ * ventanas de Xwayland), pero ya cargó su driver. Con el Xwayland parchado (la sesión exporta XWAYLAND_GBM_DEVICE)
+ * hay glamor sobre KGSL y las apps X11 siguen con la Adreno. */
 void *XOpenDisplay(const char *nombre) {
     static void *(*real)(const char *);
     const char *sesion = getenv("XDG_SESSION_TYPE");
-    if (sesion && strcmp(sesion, "wayland") == 0 && strcmp(program_invocation_short_name, "gnome-shell") != 0)
+    if (sesion && strcmp(sesion, "wayland") == 0 && !getenv("XWAYLAND_GBM_DEVICE")
+            && strcmp(program_invocation_short_name, "gnome-shell") != 0)
         unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
     if (!real) real = (void *(*)(const char *))dlsym(RTLD_NEXT, "XOpenDisplay");
     return real(nombre);

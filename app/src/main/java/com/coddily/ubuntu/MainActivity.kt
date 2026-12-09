@@ -464,7 +464,7 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.weight(1f)) {
                     Text("GNOME en Wayland (experimental)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text("Sin servidor X: GNOME y sus apps dibujan directo con la GPU. " +
-                        "Las apps solo de X11 abren por Xwayland, con OpenGL por CPU.",
+                        "Las apps solo de X11 abren por Xwayland, también con la GPU.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp))

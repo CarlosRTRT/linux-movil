@@ -15,20 +15,34 @@ cd "$HOME"
 # COPIA=1 en /root/.sesion-env fuerza la copia (para comparar).
 M=/opt/mutter-propio
 V=$(dpkg-query -W -f='${Version}' libmutter-14-0 2>/dev/null)
-# Uno por versión de Ubuntu en el release «mutter-propio» del repo: se baja el de la versión instalada si falta (tras
-# una actualización de Ubuntu, en cuanto se publique el suyo). Sin red o sin archivo para esa versión, sigue con copia.
-if [ "$COPIA" != 1 ] && [ -n "$V" ] && [ "$(cat $M/VERSION 2>/dev/null)" != "$V" ]; then
-  U=https://github.com/CarlosRTRT/linux-movil/releases/download/mutter-propio/mutter-propio_$(echo "$V" | tr '~+:' '...')_arm64.tar.gz
-  if curl -fsL --retry 2 -m 120 -o /tmp/mutter.tgz "$U" &&
-     [ "$(curl -fsL -m 20 "$U.sha256" | cut -d' ' -f1)" = "$(sha256sum /tmp/mutter.tgz | cut -d' ' -f1)" ]; then
-    rm -rf $M; tar --no-same-owner -xzf /tmp/mutter.tgz -C /opt && echo ">> mutter sin copias descargado ($V)"
+# Uno por versión de Ubuntu en los releases «mutter-propio» y «xwayland-propio» del repo: baja /opt/$1 para la versión
+# instalada $2 si falta (tras una actualización de Ubuntu, en cuanto se publique el suyo). Sin red o sin archivo para esa
+# versión, sigue sin él.
+baja() {
+  [ -n "$2" ] && [ "$(cat /opt/$1/VERSION 2>/dev/null)" != "$2" ] || return 0
+  U=https://github.com/CarlosRTRT/linux-movil/releases/download/$1/$1_$(echo "$2" | tr '~+:' '...')_arm64.tar.gz
+  if curl -fsL --retry 2 -m 120 -o /tmp/$1.tgz "$U" &&
+     [ "$(curl -fsL -m 20 "$U.sha256" | cut -d' ' -f1)" = "$(sha256sum /tmp/$1.tgz | cut -d' ' -f1)" ]; then
+    rm -rf /opt/$1; tar --no-same-owner -xzf /tmp/$1.tgz -C /opt && echo ">> $1 descargado ($2)"
   fi
-  rm -f /tmp/mutter.tgz
-fi
+  rm -f /tmp/$1.tgz
+}
+[ "$COPIA" != 1 ] && baja mutter-propio "$V"
 if [ "$COPIA" != 1 ] && [ -e $M/lib/libmutter-14.so.0 ] && [ "$(cat $M/VERSION 2>/dev/null)" = "$V" ]; then
   export UBUNTU_MOVIL_BUFERES=/tmp/vista-buf.sock
   MUTTER_LIB=$M/lib
   echo ">> presentación sin copias"
+fi
+# Apps X11 con la Adreno: Xwayland parchado (build-support/wayland/compila-xwayland.sh) con glamor y DRI3 sobre
+# /dev/kgsl-3d0. mutter arranca /usr/bin/Xwayland (ruta fija al compilarlo), así que va ahí; una actualización de
+# xwayland pone el de Ubuntu (OpenGL de las apps X11 por la CPU) hasta que se publique el suyo.
+XV=$(dpkg-query -W -f='${Version}' xwayland 2>/dev/null)
+baja xwayland-propio "$XV"
+if [ -n "$XV" ] && [ "$(cat /opt/xwayland-propio/VERSION 2>/dev/null)" = "$XV" ]; then
+  cmp -s /opt/xwayland-propio/Xwayland /usr/bin/Xwayland ||
+    { cp /opt/xwayland-propio/Xwayland /usr/bin/Xwayland.nuevo && mv -f /usr/bin/Xwayland.nuevo /usr/bin/Xwayland; }
+  export XWAYLAND_GBM_DEVICE=/dev/kgsl-3d0
+  echo ">> Xwayland con GPU"
 fi
 # puente ve GNOME por una sesión de escritorio remoto: GNOME mostraría «compartiendo pantalla» todo el rato y tocar ese
 # indicador la corta (pantalla negra). Una extensión mínima lo oculta.
