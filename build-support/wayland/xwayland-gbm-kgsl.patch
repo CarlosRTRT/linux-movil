@@ -1,0 +1,47 @@
+--- a/hw/xwayland/xwayland-glamor-gbm.c
++++ b/hw/xwayland/xwayland-glamor-gbm.c
+@@ -739,6 +739,11 @@
+         strides[0] < width * bpp / 8)
+        goto error;
+ 
++    /* Ubuntu Móvil: el Mesa de KGSL de la app informa un modificador basura (0x4fa) de un búfer lineal */
++    if (getenv("XWAYLAND_GBM_DEVICE") && num_fds == 1 &&
++        !xwl_glamor_is_modifier_supported(xwl_screen, gbm_format_for_depth(depth), modifier))
++       modifier = DRM_FORMAT_MOD_INVALID;
++
+     if (xwl_gbm->dmabuf_capable && modifier != DRM_FORMAT_MOD_INVALID) {
+ #ifdef GBM_BO_WITH_MODIFIERS
+        struct gbm_import_fd_modifier_data data;
+@@ -1054,7 +1059,9 @@
+ {
+     struct xwl_gbm_private *xwl_gbm = xwl_gbm_get(xwl_screen);
+ 
+-    if (xwl_gbm->drm == NULL && xwl_screen->dmabuf_protocol_version < 4) {
++    /* Ubuntu Móvil: sin DRM (la Adreno está en /dev/kgsl-3d0) mutter no manda el aviso v4 con el dispositivo */
++    if (xwl_gbm->drm == NULL && xwl_screen->dmabuf_protocol_version < 4 &&
++        !getenv("XWAYLAND_GBM_DEVICE")) {
+         LogMessageVerb(X_INFO, 3, "glamor: 'wl_drm' not supported and linux-dmabuf v4 not supported\n");
+         return FALSE;
+     }
+@@ -1159,6 +1166,21 @@
+     struct xwl_gbm_private *xwl_gbm = xwl_gbm_get(xwl_screen);
+     drmDevice *main_dev;
+ 
++    /* Ubuntu Móvil: dispositivo GBM dado por la sesión (sin drmDevice: solo se usa con linux-dmabuf v4) */
++    if (xwl_screen->dmabuf_protocol_version < 4 && getenv("XWAYLAND_GBM_DEVICE")) {
++        xwl_gbm->device_name = strdup(getenv("XWAYLAND_GBM_DEVICE"));
++        if (!xwl_gbm->device_name)
++            return FALSE;
++        xwl_gbm->drm_fd = open(xwl_gbm->device_name, O_RDWR | O_CLOEXEC);
++        if (xwl_gbm->drm_fd < 0) {
++            ErrorF("wayland-egl: could not open %s (%s)\n",
++                   xwl_gbm->device_name, strerror(errno));
++            return FALSE;
++        }
++        xwl_gbm->fd_render_node = TRUE;
++        return TRUE;
++    }
++
+     while (!xwl_screen->default_feedback.feedback_done) {
+         if (wl_display_dispatch(xwl_screen->display) < 0) {
+             ErrorF("Failed to dispatch Wayland display\n");

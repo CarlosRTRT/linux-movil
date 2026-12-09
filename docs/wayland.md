@@ -45,9 +45,24 @@ Con la distribución `us+altgr-intl` (la sesión la pone si seguía la `us` de f
 
 Apps solo de X11: mutter arranca Xwayland (la sesión ya no usa `--no-x11`) y la sesión pasa `DISPLAY` y `XAUTHORITY`
 a las apps que lanza D-Bus. También arranca `gsd-xsettings` (en GNOME lo arranca systemd), que les da la escala y el
-DPI. Dos arreglos en `gpu-select.so`: `sd_pid_get_user_unit` responde «sin systemd» (con el
-cgroup de Android libsystemd daba otro error y gnome-shell descartaba Xwayland), y en `XOpenDisplay` se deja de forzar
-kgsl: Xwayland no tiene glamor ni DRI3 (no hay dispositivo DRM) y el GLX de kgsl cortaba la conexión. Las apps X11 con
-OpenGL usan llvmpipe (glmark2 build ~290 FPS); las Wayland siguen con la Adreno (~1220).
+DPI. `gpu-select.so` responde «sin systemd» en `sd_pid_get_user_unit` (con el cgroup de Android libsystemd daba otro
+error y gnome-shell descartaba Xwayland).
 
-Pendiente: glamor sobre KGSL (OpenGL por GPU para las apps X11).
+OpenGL de las apps X11 con la Adreno: el Xwayland de Ubuntu no tiene glamor ni DRI3 porque toma su dispositivo del aviso
+linux-dmabuf v4 de mutter, que sin dispositivo DRM no lo manda (solo ofrece la v3). Pero GBM y EGL sí funcionan sobre
+`/dev/kgsl-3d0` con `MESA_LOADER_DRIVER_OVERRIDE=kgsl`. `build-support/wayland/xwayland-gbm-kgsl.patch` (compilado con
+`compila-xwayland.sh`; la sesión baja el de la versión instalada del release `xwayland-propio` y lo copia a
+`/usr/bin/Xwayland`, la ruta que usa mutter) hace dos cosas, solo si la sesión exporta `XWAYLAND_GBM_DEVICE`:
+- toma el dispositivo de esa variable (`/dev/kgsl-3d0`) cuando no hay aviso v4;
+- importa como implícitos (sin modificador) los búferes que llegan con un modificador que no está en la lista: el Mesa
+  de lfdevs informa `0x4fa` para búferes lineales.
+Con eso, `gpu-select.so` ya no deja de forzar kgsl en `XOpenDisplay`. Sin el Xwayland parchado (por ejemplo, tras una
+actualización de xwayland sin archivo publicado), las apps X11 vuelven a llvmpipe: el GLX de kgsl sin DRI3 cortaba la
+conexión.
+
+| glmark2 en ventana 1280x720, S23 Ultra | Xwayland de Ubuntu (llvmpipe) | Xwayland propio (Adreno) |
+|---|---|---|
+| build | 287 FPS | 1603–1646 FPS |
+| terrain | — | 281 FPS |
+
+Las apps Wayland siguen igual (build ~1220). GIMP 2.10 (2D por glamor) y sus menús se ven bien.
