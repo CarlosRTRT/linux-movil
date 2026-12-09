@@ -79,6 +79,9 @@ for i in $(seq 120); do gdbus call --session --dest org.freedesktop.DBus --objec
 for i in $(seq 20); do X=$(pgrep -a Xwayland | head -1); [ -n "$X" ] && break; sleep 0.25; done
 [ -n "$X" ] && export DISPLAY=$(echo "$X" | grep -o " :[0-9]*" | head -1 | tr -d " ") \
   XAUTHORITY=$(echo "$X" | grep -o "\-auth [^ ]*" | cut -d" " -f2)
+# La escala y el DPI de las apps X11 (sin esto GIMP y demás salen a la mitad de tamaño) los publica gsd-xsettings, que
+# en GNOME arranca systemd cuando aparece Xwayland
+[ -n "$X" ] && /usr/libexec/gsd-xsettings >/tmp/gsd-xsettings.log 2>&1 &
 WAYLAND_DISPLAY=wayland-0 dbus-update-activation-environment --all
 echo ">> GNOME en Wayland listo"
 echo READY
