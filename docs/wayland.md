@@ -33,13 +33,19 @@ las pesadas Wayland gana en las dos cosas. No medido: latencia de toque a imagen
 
 Frecuencia: el monitor virtual se crea a la frecuencia máxima de la pantalla (`WxH@120` en el S23 Ultra); sin ella mutter
 usa 60 Hz. Cuadros que SurfaceFlinger mostró de la capa de GNOME con glmark2 terrain: 48/s a 60 Hz, 70–98/s a 120 Hz
-(varía con la temperatura del teléfono; no llega a 120 por la copia y el glFinish de cada cuadro).
+(varía con la temperatura del teléfono).
+
+El glFinish que mutter hace en cada cuadro (`mutter-buferes-app.patch`; KGSL no tiene sincronización implícita) tarda
+~4 ms con glmark2 terrain en ventana y ~5 ms a pantalla completa, de los 8,3 ms de un cuadro a 120 Hz. Pero no es lo que
+frena: con un interruptor para saltarlo, mutter dio ~82 cuadros/s sin él y ~103 con él, en los dos órdenes (para
+descartar la temperatura). El límite es la GPU compartida con la app; una fence en vez del glFinish no sumaría cuadros.
 
 Teclado en pantalla: el botón ⌨ abre un teclado compacto (`Teclado.kt`) que flota encima sin mover la vista; se arrastra por ⠿.
 Con la distribución `us+altgr-intl` (la sesión la pone si seguía la `us` de fábrica) escribe ñ, tildes, ¿ ¡ y €.
 
 Apps solo de X11: mutter arranca Xwayland (la sesión ya no usa `--no-x11`) y la sesión pasa `DISPLAY` y `XAUTHORITY`
-a las apps que lanza D-Bus. Dos arreglos en `gpu-select.so`: `sd_pid_get_user_unit` responde «sin systemd» (con el
+a las apps que lanza D-Bus. También arranca `gsd-xsettings` (en GNOME lo arranca systemd), que les da la escala y el
+DPI. Dos arreglos en `gpu-select.so`: `sd_pid_get_user_unit` responde «sin systemd» (con el
 cgroup de Android libsystemd daba otro error y gnome-shell descartaba Xwayland), y en `XOpenDisplay` se deja de forzar
 kgsl: Xwayland no tiene glamor ni DRI3 (no hay dispositivo DRM) y el GLX de kgsl cortaba la conexión. Las apps X11 con
 OpenGL usan llvmpipe (glmark2 build ~290 FPS); las Wayland siguen con la Adreno (~1220).
