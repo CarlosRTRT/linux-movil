@@ -67,13 +67,18 @@ esac
 # ñ € ¿ « » en AltGr. Solo si sigue la de fábrica: si el usuario eligió otra, se respeta.
 [ "$(gsettings get org.gnome.desktop.input-sources sources)" = "[('xkb', 'us')]" ] &&
   gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us+altgr-intl')]"
-LD_LIBRARY_PATH=$MUTTER_LIB gnome-shell --wayland --headless --virtual-monitor "${TAM:-1920x900}" --no-x11 >/tmp/session.log 2>&1 &
+LD_LIBRARY_PATH=$MUTTER_LIB gnome-shell --wayland --headless --virtual-monitor "${TAM:-1920x900}" >/tmp/session.log 2>&1 &
 pipewire >/tmp/pipewire.log 2>&1 &
 sleep 1; wireplumber >/tmp/wireplumber.log 2>&1 &
 for i in $(seq 120); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
   --method org.freedesktop.DBus.NameHasOwner org.gnome.Mutter.ScreenCast 2>/dev/null | grep -q true && break; sleep 0.5; done
 # Las apps que se lanzan por D-Bus (Archivos, la terminal) las arranca dbus-daemon con su propio entorno. Sin
 # gnome-session nadie le pasa WAYLAND_DISPLAY (ni el resto): no abrían, y gnome-terminal salía con estado 10.
+# Xwayland (apps solo de X11): mutter lo arranca y les da DISPLAY y XAUTHORITY a las apps que lanza él; a las de D-Bus
+# se los pasa gnome-session, que aquí no está.
+for i in $(seq 20); do X=$(pgrep -a Xwayland | head -1); [ -n "$X" ] && break; sleep 0.25; done
+[ -n "$X" ] && export DISPLAY=$(echo "$X" | grep -o " :[0-9]*" | head -1 | tr -d " ") \
+  XAUTHORITY=$(echo "$X" | grep -o "\-auth [^ ]*" | cut -d" " -f2)
 WAYLAND_DISPLAY=wayland-0 dbus-update-activation-environment --all
 echo ">> GNOME en Wayland listo"
 echo READY

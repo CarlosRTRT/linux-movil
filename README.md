@@ -141,6 +141,7 @@ gnome-shell (mutter, monitor virtual WxH@120) ──► AHardwareBuffers de la a
 - **Sin copias:** un parche pequeño a `libmutter` ([`mutter-buferes-app.patch`](build-support/wayland/mutter-buferes-app.patch)) hace que mutter dibuje su monitor virtual directo en búferes que reserva la app; Android los muestra tal cual. La sesión descarga el mutter parchado de la versión de Ubuntu instalada (release [`mutter-propio`](https://github.com/CarlosRTRT/linux-movil/releases/tag/mutter-propio)); sin él, los cuadros llegan por PipeWire con una copia.
 - **`puente`** ([`puente.c`](build-support/wayland/puente.c)) abre la sesión de escritorio remoto de mutter, entrega los cuadros a la app e inyecta la entrada.
 - El monitor virtual va a la **frecuencia máxima de la pantalla** (120 Hz en el S23 Ultra) y a su resolución.
+- **Apps solo de X11** por Xwayland, que mutter arranca solo; su OpenGL va por la CPU (Xwayland necesita un dispositivo DRM para usar la GPU y la Adreno está en `/dev/kgsl`).
 - **Teclado en pantalla propio** ([`Teclado.kt`](app/src/main/java/com/coddily/ubuntu/Teclado.kt)) que flota encima sin mover la vista; escribe ñ, tildes, ¿ ¡ y € (la sesión usa la distribución `us+altgr-intl`).
 
 | S23 Ultra, GNOME | X11 | Wayland |
@@ -267,7 +268,7 @@ Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está b
 - PRoot interpone cada llamada al sistema: el trabajo con muchos archivos es más lento que en un Linux nativo. El modo rápido lo evita, pero es experimental.
 - Chromium no se puede instalar: en Ubuntu es un *snap*, que no funciona sin systemd (VS Code y las demás apps Electron sí funcionan, con GPU).
 - No hay `systemd` ni `snap`.
-- **GNOME en Wayland** es experimental: las apps que solo funcionan en X11 todavía no abren (falta Xwayland) y el teclado de Android (Gboard) no escribe ahí; se usa el teclado propio.
+- **GNOME en Wayland** es experimental: las apps que solo funcionan en X11 abren por Xwayland pero dibujan OpenGL con la CPU, y el teclado de Android (Gboard) no escribe ahí; se usa el teclado propio.
 - En Kali, Firefox sale en inglés; en Ubuntu XFCE, la Terminal y el gestor de archivos tienen los menús en inglés.
 - Probada en Android 17 y 14. En Android 12 y 13 el límite de procesos solo se quita con `adb`.
 
@@ -275,7 +276,7 @@ Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está b
 
 **Todo aporte es bienvenido**: bugs, ideas de mejora y, sobre todo, **pruebas en otros teléfonos y GPU**. Abre un [issue](https://github.com/CarlosRTRT/linux-movil/issues) o un *pull request*. Si reportas un fallo, pega el reporte de la app: al final de la pantalla principal pulsa **«Copiar registro»** (copia el modelo del teléfono, la versión de Android, el procesador, la GPU detectada, en qué está cada hilo del escritorio y del servidor X —sirve para diagnosticar congelamientos— y el final del registro, sin datos personales) y pégalo en el issue. Con `adb`, el registro completo está en `files/setup.log`.
 
-Siguientes pasos: probar en más dispositivos y otras Adreno, Xwayland para el modo Wayland, micrófono, la pantalla externa (estilo DeX), y aceleración para GPU Mali (driver panfrost de Mesa).
+Siguientes pasos: probar en más dispositivos y otras Adreno, OpenGL por GPU para las apps X11 del modo Wayland, micrófono, la pantalla externa (estilo DeX), y aceleración para GPU Mali (driver panfrost de Mesa).
 
 ## Licencia y créditos
 
