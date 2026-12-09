@@ -38,4 +38,10 @@ usa 60 Hz. Cuadros que SurfaceFlinger mostró de la capa de GNOME con glmark2 te
 Teclado en pantalla: el botón ⌨ abre un teclado compacto (`Teclado.kt`) que flota encima sin mover la vista; se arrastra por ⠿.
 Con la distribución `us+altgr-intl` (la sesión la pone si seguía la `us` de fábrica) escribe ñ, tildes, ¿ ¡ y €.
 
-Pendiente: Xwayland (apps solo de X11).
+Apps solo de X11: mutter arranca Xwayland (la sesión ya no usa `--no-x11`) y la sesión pasa `DISPLAY` y `XAUTHORITY`
+a las apps que lanza D-Bus. Dos arreglos en `gpu-select.so`: `sd_pid_get_user_unit` responde «sin systemd» (con el
+cgroup de Android libsystemd daba otro error y gnome-shell descartaba Xwayland), y en `XOpenDisplay` se deja de forzar
+kgsl: Xwayland no tiene glamor ni DRI3 (no hay dispositivo DRM) y el GLX de kgsl cortaba la conexión. Las apps X11 con
+OpenGL usan llvmpipe (glmark2 build ~290 FPS); las Wayland siguen con la Adreno (~1220).
+
+Pendiente: glamor sobre KGSL (OpenGL por GPU para las apps X11).

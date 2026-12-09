@@ -16,6 +16,9 @@
  * - Firefox sin EGL: su prueba de GPU por EGL ve un dispositivo "por software" (Mesa no encuentra la Adreno en
  *   /dev/dri, está en /dev/kgsl) y Firefox dibuja todo con la CPU. Por GLX la reconoce acelerada y usa WebRender.
  *
+ * - gnome-shell solo acepta Xwayland si systemd responde que no administra la sesión (ENODATA). Con el cgroup de
+ *   Android (0::/apps/uid_N/pid_N) libsystemd devuelve otro error y GNOME descarta Xwayland: aquí nada lo administra.
+ *
  * Sin el preload, los programas que lanza GNOME heredarían el driver de gnome-shell.
  *
  * Es para glibc (Ubuntu), no para Android. Se compila con el clang del NDK, sin cabeceras:
@@ -30,6 +33,8 @@ int strncmp(const char *a, const char *b, unsigned long n);
 char *getenv(const char *name);
 int access(const char *path, int mode);
 char *strstr(const char *haystack, const char *needle);
+void *dlsym(void *handle, const char *symbol);
+#define RTLD_NEXT ((void *)-1l)
 
 #define SIN_EGL "/dev/null" // ningún proveedor EGL para libglvnd
 #define EGL_PROPIO "/usr/share/ubuntu-movil/50_propio.json"
@@ -76,4 +81,21 @@ __attribute__((constructor)) static void gpu_select(void) {
         setenv("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_PROPIO, 1);
     else if (egl && (strcmp(egl, SIN_EGL) == 0 || strcmp(egl, EGL_PROPIO) == 0))
         unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES"); // lo que abra Firefox sí tiene EGL; en Wayland, el de gnome-shell no
+}
+
+/* Ver arriba (Xwayland en GNOME): la sesión no la administra systemd. -61 = -ENODATA */
+int sd_pid_get_user_unit(int pid, char **unit) { (void)pid; (void)unit; return -61; }
+
+/* Apps X11 en la sesión Wayland: Xwayland no tiene glamor ni DRI3 (le falta un dispositivo DRM: la Adreno está en
+ * /dev/kgsl) y el GLX de kgsl cierra la conexión (XIO error 25) en vez de caer a software. Sin forzar kgsl, Mesa usa
+ * llvmpipe y la app abre (glmark2 build: ~290 FPS). Toda app GLX abre la pantalla con XOpenDisplay antes de iniciar GL;
+ * las Wayland no la llaman y siguen con la Adreno. gnome-shell también se conecta (es el gestor de ventanas de
+ * Xwayland), pero ya cargó su driver. ponytail: con glamor sobre KGSL las apps X11 tendrían GPU; no existe aún. */
+void *XOpenDisplay(const char *nombre) {
+    static void *(*real)(const char *);
+    const char *sesion = getenv("XDG_SESSION_TYPE");
+    if (sesion && strcmp(sesion, "wayland") == 0 && strcmp(program_invocation_short_name, "gnome-shell") != 0)
+        unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
+    if (!real) real = (void *(*)(const char *))dlsym(RTLD_NEXT, "XOpenDisplay");
+    return real(nombre);
 }
