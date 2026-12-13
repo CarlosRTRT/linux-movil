@@ -13,8 +13,11 @@ cd "$HOME"
 # Sin copias: un mutter parchado (build-support/wayland/compila-mutter.sh) pinta en búferes que reserva la app. Solo si
 # es el de la versión instalada; si no, cuadros en memfd, con copia.
 # COPIA=1 en /root/.sesion-env fuerza la copia (para comparar).
+# Con el reloj de Android (mutter-reloj-app.patch): UBUNTU_MOVIL_SIN_RELOJ=1 lo apaga, UBUNTU_MOVIL_MARGEN_US ajusta con
+# cuánta anticipación termina cada cuadro (2500 por defecto).
 M=/opt/mutter-propio
-V=$(dpkg-query -W -f='${Version}' libmutter-14-0 2>/dev/null)
+# +2: revisión de nuestros parches (sin ella, quien ya tiene el de esta versión de Ubuntu no bajaría el nuevo)
+V=$(dpkg-query -W -f='${Version}' libmutter-14-0 2>/dev/null); [ -n "$V" ] && V="$V+2"
 # Uno por versión de Ubuntu en los releases «mutter-propio» y «xwayland-propio» del repo: baja /opt/$1 para la versión
 # instalada $2 si falta (tras una actualización de Ubuntu, en cuanto se publique el suyo). Sin red o sin archivo para esa
 # versión, sigue sin él.

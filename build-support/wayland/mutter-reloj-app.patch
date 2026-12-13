@@ -1,0 +1,125 @@
+--- a/src/backends/meta-screen-cast-stream-src.c
++++ b/src/backends/meta-screen-cast-stream-src.c
+@@ -41,6 +41,8 @@
+ #include "backends/meta-screen-cast-stream.h"
+ #include "core/meta-fraction.h"
+ 
++extern gboolean meta_ubuntu_movil_reloj_activo; /* Ubuntu Móvil: meta-stage-view.c */
++
+ #define PRIVATE_OWNER_FROM_FIELD(TypeName, field_ptr, field_name) \
+         (TypeName *)((guint8 *)(field_ptr) - G_PRIVATE_OFFSET (TypeName, field_name))
+ 
+@@ -806,7 +808,10 @@
+       return record_result;
+     }
+ 
+-  if (priv->video_format.max_framerate.num > 0 &&
++  /* Ubuntu Móvil: con el reloj de la app el ritmo lo pone el reloj de cuadros, en fase con Android (ver
++   * meta-stage-view.c); este límite descartaba cuadros separados por un periodo menos unos µs de vaivén. */
++  if (!meta_ubuntu_movil_reloj_activo &&
++      priv->video_format.max_framerate.num > 0 &&
+       priv->last_frame_timestamp_us != 0)
+     {
+       int64_t min_interval_us;
+--- a/src/backends/meta-stage-view.c
++++ b/src/backends/meta-stage-view.c
+@@ -25,6 +25,9 @@
+ 
+ #include "backends/meta-stage-view-private.h"
+ 
++#include <fcntl.h>
++#include <unistd.h>
++
+ typedef struct _MetaStageViewPrivate
+ {
+   /* Damage history, in stage view render target framebuffer coordinate space.
+@@ -198,6 +201,59 @@
+   return G_SOURCE_REMOVE;
+ }
+ 
++/* Ubuntu Móvil: el monitor virtual no tiene vblank y su «presentación» era el momento del cambio de búfer, así que el
++ * reloj de cuadros de mutter iba suelto respecto del de Android: cada cuadro esperaba al azar (0-8 ms) a que
++ * SurfaceFlinger lo tomara y los dos relojes se desfasaban (cuadros repetidos). La app (libvista.so) publica en
++ * /tmp/vista-reloj cuándo tomó SurfaceFlinger su último cuadro y el periodo de la pantalla. Con esa rejilla mutter
++ * apunta a terminar cada cuadro UBUNTU_MOVIL_MARGEN_US antes de una toma; uno que se pasa de ese margen pero llega
++ * con RELOJ_VIAJE_US (lo que tarda en ir de mutter a la app) sigue contando para esa toma, no para la siguiente. */
++#define RELOJ_MAGIA 0x6a6f6c6572ULL /* "reloj" */
++#define RELOJ_VIAJE_US 1000
++
++typedef struct
++{
++  uint64_t magia;
++  int64_t toma_ns, periodo_ns;
++  uint64_t control;
++} RelojApp;
++
++/* El último cuadro se presentó con el reloj de la app: el límite de cuadros de la captura sobra (ver
++ * meta-screen-cast-stream-src.c). */
++gboolean meta_ubuntu_movil_reloj_activo;
++
++static gboolean
++presentacion_en_la_app (int64_t  ahora_us,
++                        int64_t *presentacion_us,
++                        float   *hz)
++{
++  static int fd = -1;
++  static int64_t margen_us = -1;
++  RelojApp r;
++  int64_t periodo_us, d;
++
++  if (margen_us < 0)
++    {
++      const char *m = g_getenv ("UBUNTU_MOVIL_MARGEN_US");
++
++      margen_us = m ? g_ascii_strtoll (m, NULL, 10) : 2500;
++    }
++  if (fd < 0)
++    fd = open ("/tmp/vista-reloj", O_RDONLY | O_CLOEXEC);
++  if (fd < 0 || pread (fd, &r, sizeof r, 0) != sizeof r ||
++      r.magia != RELOJ_MAGIA ||
++      r.control != (RELOJ_MAGIA ^ (uint64_t) r.toma_ns ^ (uint64_t) r.periodo_ns) ||
++      r.periodo_ns < 2000000 || r.periodo_ns > 100000000)
++    return FALSE;
++
++  periodo_us = r.periodo_ns / 1000;
++  d = ahora_us + MIN (margen_us, RELOJ_VIAJE_US) - r.toma_ns / 1000;
++  if (d < 0)
++    d = 0;
++  *presentacion_us = r.toma_ns / 1000 + (d + periodo_us - 1) / periodo_us * periodo_us - margen_us;
++  *hz = 1000000.0f / periodo_us;
++  return TRUE;
++}
++
+ void
+ meta_stage_view_perform_fake_swap (MetaStageView *view,
+                                    int64_t        counter)
+@@ -206,6 +262,8 @@
+   MetaStageViewPrivate *priv =
+     meta_stage_view_get_instance_private (view);
+   NotifyPresentedClosure *closure;
++  int64_t ahora_us = g_get_monotonic_time (), presentacion_us;
++  float hz;
+ 
+   closure = g_new0 (NotifyPresentedClosure, 1);
+   closure->view = clutter_view;
+@@ -217,6 +275,20 @@
+     .sequence = 0,
+   };
+ 
++  meta_ubuntu_movil_reloj_activo =
++    g_getenv ("UBUNTU_MOVIL_BUFERES") && !g_getenv ("UBUNTU_MOVIL_SIN_RELOJ") &&
++    presentacion_en_la_app (ahora_us, &presentacion_us, &hz);
++  if (meta_ubuntu_movil_reloj_activo)
++    {
++      /* con medidas (cambio de búfer = GPU terminada: el parche hace glFinish al grabar), mutter calcula cuánto
++       * antes de la presentación tiene que empezar a dibujar */
++      closure->frame_info.presentation_time = presentacion_us;
++      closure->frame_info.refresh_rate = hz;
++      closure->frame_info.flags = CLUTTER_FRAME_INFO_FLAG_VSYNC;
++      closure->frame_info.cpu_time_before_buffer_swap_us = ahora_us;
++      closure->frame_info.has_valid_gpu_rendering_duration = TRUE;
++    }
++
+   g_warn_if_fail (priv->notify_presented_handle_id == 0);
+   priv->notify_presented_handle_id =
+     g_idle_add_full (G_PRIORITY_DEFAULT,

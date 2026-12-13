@@ -13,7 +13,8 @@
  *  - Sin copias: `inodo` != 0 es el inodo del dma-buf de un AHardwareBuffer que reservó la app; se muestra tal cual.
  *  - Con copia (memfd): si `con_fd`, el mensaje trae el memfd (SCM_RIGHTS) y hay que mapearlo con `tam_mapa`
  *    bytes; si no, ya se mandó antes. Los píxeles (BGRx o BGRA) empiezan en `desde`.
- * La app responde VISTA_LISTO cuando ya no usa el búfer. Puede tener dos a la vez (el de pantalla y el nuevo). */
+ * La app responde VISTA_LISTO cuando ya no usa el búfer. Puede tener tres a la vez (el de pantalla, el que
+ * SurfaceFlinger ya tomó y el nuevo). */
 struct vista_cuadro { uint32_t id, ancho, alto, paso, desde, tam_mapa, con_fd, formato; uint64_t inodo; };
 enum { VISTA_BGRX = 0, VISTA_BGRA = 1 };
 
