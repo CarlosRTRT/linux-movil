@@ -81,8 +81,11 @@ class WaylandActivity : Activity() {
         if (e.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) return raton(e)
         val i = e.actionIndex
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (e.actionMasked == MotionEvent.ACTION_DOWN)
+                    nativeMarca(if (android.os.Build.VERSION.SDK_INT >= 34) e.eventTimeNanos else e.eventTime * 1_000_000)
                 nativeEvento(TOQUE_BAJA, e.getPointerId(i), mx(e.getX(i)), my(e.getY(i)))
+            }
             MotionEvent.ACTION_MOVE -> for (p in 0 until e.pointerCount)
                 nativeEvento(TOQUE_MUEVE, e.getPointerId(p), mx(e.getX(p)), my(e.getY(p)))
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> nativeEvento(TOQUE_SUBE, e.getPointerId(i), 0f, 0f)
@@ -146,5 +149,6 @@ class WaylandActivity : Activity() {
         @JvmStatic external fun nativeSuperficie(s: android.view.Surface?)
         @JvmStatic external fun nativeTamano(): Int
         @JvmStatic external fun nativeEvento(tipo: Int, a: Int, x: Float, y: Float)
+        @JvmStatic external fun nativeMarca(t: Long)
     }
 }

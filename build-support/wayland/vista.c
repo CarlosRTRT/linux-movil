@@ -18,10 +18,12 @@
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <android/surface_control.h>
+#include <linux/sync_file.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -134,12 +136,40 @@ static void *hilo_buferes(void *x) {
     }
 }
 
+/* ---------- latencia del toque a la pantalla ---------- */
+/* Hora (CLOCK_MONOTONIC, ns) del último toque inicial sin cuadro todavía. El primer cuadro que llega después se toma
+ * como su respuesta y se anota en logcat cuándo llegó y cuándo salió en pantalla.
+ * ponytail: atribuye el cuadro siguiente, sea o no del toque; sirve para medir con el escritorio quieto. */
+static volatile int64_t marca_toque;
+
+static int64_t ahora(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+
+/* Cuándo se señaló una valla (sync_file): el momento en que el cuadro salió en pantalla. */
+static int64_t hora_valla(int fd) {
+    struct sync_fence_info f[8] = {0};
+    struct sync_file_info i = { .num_fences = 8, .sync_fence_info = (uintptr_t)f };
+    struct pollfd p = { fd, POLLIN, 0 };
+    int64_t t = 0;
+    poll(&p, 1, 1000);
+    if (ioctl(fd, SYNC_IOC_FILE_INFO, &i) == 0)
+        for (uint32_t k = 0; k < i.num_fences && k < 8; k++) if ((int64_t)f[k].timestamp_ns > t) t = f[k].timestamp_ns;
+    close(fd);
+    return t;
+}
+
 /* ---------- mostrar sin copias ---------- */
-struct anterior { uint32_t id; ASurfaceControl *sc; };
+struct anterior { uint32_t id; ASurfaceControl *sc; int64_t toque, llegada; };
 
 /* SurfaceFlinger ya mostró el cuadro nuevo: el anterior se devuelve cuando pase su valla de liberación. */
 static void al_completar(void *ctx, ASurfaceTransactionStats *stats) {
     struct anterior *a = ctx;
+    if (a->toque) {
+        int vp = ASurfaceTransactionStats_getPresentFenceFd(stats);
+        int64_t pantalla = vp >= 0 ? hora_valla(vp) : 0;
+        int64_t latch = ASurfaceTransactionStats_getLatchTime(stats);
+        LOG("latencia: toque→cuadro %.1f ms, →tomado %.1f ms, →pantalla %.1f ms", (a->llegada - a->toque) / 1e6,
+            (latch - a->toque) / 1e6, pantalla ? (pantalla - a->toque) / 1e6 : -1.0);
+    }
     int valla = ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, a->sc);
     if (valla >= 0) { struct pollfd p = { valla, POLLIN, 0 }; poll(&p, 1, 1000); close(valla); }
     if (a->id) manda(VISTA_LISTO, a->id, 0, 0);
@@ -161,8 +191,10 @@ static void muestra_ahb(const struct vista_cuadro *c, AHardwareBuffer *b) {
         if (viejo) manda(VISTA_LISTO, viejo, 0, 0);
         return;
     }
-    struct anterior *a = malloc(sizeof *a);
+    struct anterior *a = calloc(1, sizeof *a);
     a->id = en_pantalla != c->id ? en_pantalla : 0; /* redibujar el mismo no suelta nada */
+    int64_t m = marca_toque, n = ahora();
+    if (m) { marca_toque = 0; if (n - m < 500000000LL) { a->toque = m; a->llegada = n; } } /* más de 0,5 s: no era suyo */
     a->sc = sc; ASurfaceControl_acquire(sc);
     ARect origen = { 0, 0, c->ancho, c->alto };
     ARect destino = { 0, 0, ANativeWindow_getWidth(ventana), ANativeWindow_getHeight(ventana) };
@@ -305,4 +337,9 @@ JNIEXPORT jint JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeTamano(JNIE
 JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeEvento(JNIEnv *env, jclass k, jint tipo, jint a,
                                                                            jfloat x, jfloat y) {
     manda(tipo, a, x, y);
+}
+
+/* Toque inicial con su hora de Android (MotionEvent, CLOCK_MONOTONIC en ns), para medir la latencia. */
+JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeMarca(JNIEnv *env, jclass k, jlong t) {
+    if (!marca_toque) marca_toque = t;
 }
