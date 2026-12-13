@@ -39,15 +39,31 @@ static pthread_mutex_t candado = PTHREAD_MUTEX_INITIALIZER; /* protege ventana, 
 static ANativeWindow *ventana;
 static ASurfaceControl *sc;
 static int geo_ancho, geo_alto, geo_formato;
-static volatile int sock = -1;
+static volatile int sock = -1, sock_entrada = -1;
 static volatile uint32_t mon_ancho, mon_alto;
-static char ruta[108], ruta_buferes[108];
+static char ruta[108], ruta_buferes[108], ruta_entrada[108];
 static struct vista_cuadro ultimo;           /* último cuadro recibido, para redibujarlo en una superficie nueva */
 static const uint8_t *ultimo_px;
 
+/* La entrada va directo a mutter si su socket está (mutter-entrada-app.patch); si no, a puente (RemoteDesktop). */
 static void manda(uint32_t tipo, uint32_t a, float x, float y) {
     struct vista_evento e = { tipo, a, x, y };
-    if (sock >= 0) send(sock, &e, sizeof e, MSG_NOSIGNAL);
+    int s = tipo != VISTA_LISTO && sock_entrada >= 0 ? sock_entrada : sock;
+    if (s >= 0) send(s, &e, sizeof e, MSG_NOSIGNAL);
+}
+
+static void *hilo_entrada(void *x) {
+    for (;;) {
+        int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        struct sockaddr_un dir = { .sun_family = AF_UNIX };
+        strcpy(dir.sun_path, ruta_entrada);
+        if (connect(s, (void *)&dir, sizeof dir) != 0) { close(s); sleep(1); continue; }
+        LOG("entrada directa a mutter");
+        sock_entrada = s;
+        char c; while (recv(s, &c, 1, 0) > 0) {} /* mutter no manda nada: solo se espera a que cierre */
+        sock_entrada = -1; close(s);
+    }
+    return NULL;
 }
 
 /* ---------- búferes para mutter (AHardwareBuffer) ---------- */
@@ -354,9 +370,12 @@ JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeIniciar(JNI
     strcpy(ruta_reloj, ruta);
     strcpy(strrchr(ruta_reloj, '/'), "/vista-reloj");
     fd_reloj = open(ruta_reloj, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    strcpy(ruta_entrada, ruta);
+    strcpy(strrchr(ruta_entrada, '/'), "/vista-entrada.sock");
     pthread_t t;
     pthread_create(&t, NULL, hilo_buferes, NULL); pthread_detach(t);
     pthread_create(&t, NULL, hilo, NULL); pthread_detach(t);
+    pthread_create(&t, NULL, hilo_entrada, NULL); pthread_detach(t);
 }
 
 JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeSuperficie(JNIEnv *env, jclass k, jobject s) {

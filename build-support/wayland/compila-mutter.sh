@@ -1,13 +1,13 @@
 #!/bin/bash
 # Compila en el teléfono (Ubuntu, modo rápido) el mutter de Ubuntu con nuestros parches (mutter-buferes-app.patch,
-# mutter-reloj-app.patch) y deja sus librerías en /opt/mutter-propio/lib. Solo la sesión Wayland
+# mutter-reloj-app.patch, mutter-entrada-app.patch) y deja sus librerías en /opt/mutter-propio/lib. Solo la sesión Wayland
 # (app/src/main/assets/sesion-wayland.sh) las carga, con LD_LIBRARY_PATH, y solo si VERSION coincide con el
 # libmutter-14-0 instalado más la revisión de los parches.
 # Requisitos: deb-src en /etc/apt/sources.list.d/ubuntu.sources, `sudo apt-get build-dep mutter`,
 # `apt-get source mutter` en /root/src. Uso: bash compila-mutter.sh /ruta/a/mutter-*.patch
 # Al cambiar un parche, subir REVISION aquí y en sesion-wayland.sh.
 set -e
-REVISION=2
+REVISION=3
 cd /root/src/mutter-46.2
 for PARCHE in "$@"; do
   PARCHE=$(realpath "$PARCHE")

@@ -1,11 +1,13 @@
 /*
  * puente: lleva GNOME (mutter sin pantalla, Wayland) a la app de Android.
- *  - Pide a mutter una sesión de escritorio remoto (RemoteDesktop + ScreenCast enlazadas) del monitor virtual.
+ *  - Pide a mutter la captura (ScreenCast) del monitor virtual. Con nuestro mutter (UBUNTU_MOVIL_BUFERES) la app le
+ *    manda la entrada directo (mutter-entrada-app.patch) y basta la captura; si no, una sesión de escritorio remoto
+ *    (RemoteDesktop + ScreenCast enlazadas) para inyectar la entrada.
  *  - Recibe los cuadros por PipeWire. Sin copias (mutter con mutter-buferes-app.patch): son dma-bufs de
  *    AHardwareBuffers de la app y solo se le dice cuál mostrar (por el inodo). Si no, memfd: el descriptor viaja
  *    una vez por SCM_RIGHTS y después solo el número de búfer. Mientras la app lee un cuadro, el búfer no se le
  *    devuelve a PipeWire; si llegan más, se queda solo con el más nuevo.
- *  - Recibe de la app toques, teclas y puntero, y los inyecta con la API RemoteDesktop.
+ *  - Sin nuestro mutter, recibe de la app toques, teclas y puntero, y los inyecta con la API RemoteDesktop.
  *
  * Compilar dentro de Ubuntu:
  *   gcc -O2 -o puente puente.c $(pkg-config --cflags --libs libpipewire-0.3 gio-unix-2.0)
@@ -27,7 +29,7 @@
 #include "vista.h"
 
 static GDBusConnection *bus;
-static char *sesion_rd, *flujo;            /* rutas D-Bus de la sesión de escritorio remoto y del flujo */
+static char *sesion_rd, *sesion_sc, *flujo; /* rutas D-Bus: escritorio remoto (sin entrada directa), captura, flujo */
 static struct pw_main_loop *pw_bucle;
 static struct pw_stream *pw_flujo;
 static struct spa_video_info_raw formato;
@@ -56,6 +58,7 @@ static GVariant *llama(const char *ruta, const char *iface, const char *metodo, 
 
 /* Entrada: llamadas sin esperar respuesta (no frenan el bucle). */
 static void inyecta(const char *metodo, GVariant *args) {
+    if (!sesion_rd) return; /* entrada directa: la app se la manda a mutter */
     g_dbus_connection_call(bus, "org.gnome.Mutter.RemoteDesktop", sesion_rd, "org.gnome.Mutter.RemoteDesktop.Session",
                            metodo, args, NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
 }
@@ -219,8 +222,9 @@ static gboolean acepta(int fd, GIOCondition cond, gpointer datos) {
     if (pendiente) { struct pw_buffer *b = pendiente; pendiente = NULL; manda(b); } /* que vea algo enseguida */
     if (!iniciada) {
         iniciada = TRUE;
-        llama(sesion_rd, "org.gnome.Mutter.RemoteDesktop.Session", "Start", NULL, NULL);
-        fprintf(stderr, "puente: sesión iniciada\n");
+        if (sesion_rd) llama(sesion_rd, "org.gnome.Mutter.RemoteDesktop.Session", "Start", NULL, NULL);
+        else llama(sesion_sc, "org.gnome.Mutter.ScreenCast.Session", "Start", NULL, NULL);
+        fprintf(stderr, "puente: sesión iniciada%s\n", sesion_rd ? "" : " (entrada directa)");
         /* mutter crea el teclado virtual con la primera tecla y esa se pierde: un Shift suelto lo crea sin escribir */
         inyecta("NotifyKeyboardKeysym", g_variant_new("(ub)", 0xffe1, TRUE));
         inyecta("NotifyKeyboardKeysym", g_variant_new("(ub)", 0xffe1, FALSE));
@@ -247,18 +251,18 @@ int main(void) {
     bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &e);
     if (!bus) { fprintf(stderr, "puente: sin bus de sesión: %s\n", e->message); return 1; }
 
-    /* Sesión de escritorio remoto y, enlazada a ella, la de captura del monitor (el primero: Meta-0) */
-    GVariant *r = llama("/org/gnome/Mutter/RemoteDesktop", "org.gnome.Mutter.RemoteDesktop", "CreateSession", NULL, "(o)");
-    g_variant_get(r, "(o)", &sesion_rd); g_variant_unref(r);
-    r = g_dbus_connection_call_sync(bus, "org.gnome.Mutter.RemoteDesktop", sesion_rd, "org.freedesktop.DBus.Properties",
-                                    "Get", g_variant_new("(ss)", "org.gnome.Mutter.RemoteDesktop.Session", "SessionId"),
-                                    G_VARIANT_TYPE("(v)"), 0, -1, NULL, &e);
-    if (!r) { fprintf(stderr, "puente: SessionId: %s\n", e->message); return 1; }
-    GVariant *v; g_variant_get(r, "(v)", &v); const char *id = g_variant_get_string(v, NULL);
-
+    /* Captura del monitor (el primero: Meta-0); sin entrada directa, enlazada a una sesión de escritorio remoto */
     GVariantBuilder op; g_variant_builder_init(&op, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&op, "{sv}", "remote-desktop-session-id", g_variant_new_string(id));
-    char *sesion_sc;
+    if (!getenv("UBUNTU_MOVIL_BUFERES")) {
+        GVariant *r = llama("/org/gnome/Mutter/RemoteDesktop", "org.gnome.Mutter.RemoteDesktop", "CreateSession", NULL, "(o)");
+        g_variant_get(r, "(o)", &sesion_rd); g_variant_unref(r);
+        r = g_dbus_connection_call_sync(bus, "org.gnome.Mutter.RemoteDesktop", sesion_rd, "org.freedesktop.DBus.Properties",
+                                        "Get", g_variant_new("(ss)", "org.gnome.Mutter.RemoteDesktop.Session", "SessionId"),
+                                        G_VARIANT_TYPE("(v)"), 0, -1, NULL, &e);
+        if (!r) { fprintf(stderr, "puente: SessionId: %s\n", e->message); return 1; }
+        GVariant *v; g_variant_get(r, "(v)", &v);
+        g_variant_builder_add(&op, "{sv}", "remote-desktop-session-id", g_variant_new_string(g_variant_get_string(v, NULL)));
+    }
     GVariant *r2 = llama("/org/gnome/Mutter/ScreenCast", "org.gnome.Mutter.ScreenCast", "CreateSession",
                          g_variant_new("(a{sv})", &op), "(o)");
     g_variant_get(r2, "(o)", &sesion_sc);

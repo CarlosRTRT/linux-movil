@@ -1,0 +1,179 @@
+--- a/src/backends/meta-backend.c
++++ b/src/backends/meta-backend.c
+@@ -76,6 +76,12 @@
+ #include "meta/meta-enum-types.h"
+ #include "meta/util.h"
+ 
++#include <glib-unix.h>
++#include <stdlib.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
+ #ifdef HAVE_REMOTE_DESKTOP
+ #include "backends/meta-dbus-session-watcher.h"
+ #include "backends/meta-remote-access-controller-private.h"
+@@ -1229,6 +1235,154 @@
+   return TRUE;
+ }
+ 
++/* Ubuntu Móvil: entrada directa de la app de Android. Toques, teclas, puntero y rueda llegan por
++ * /tmp/vista-entrada.sock (mensajes struct vista_evento de build-support/wayland/vista.h) y entran por dispositivos
++ * virtuales propios, sin la sesión de escritorio remoto. Coordenadas en píxeles del monitor, como las del flujo de
++ * captura de RemoteDesktop. */
++typedef struct
++{
++  uint32_t tipo, a;
++  float x, y;
++} EventoApp;
++
++enum
++{
++  APP_TOQUE_BAJA = 2, APP_TOQUE_MUEVE, APP_TOQUE_SUBE, APP_TECLA, APP_PUNTERO, APP_BOTON, APP_RUEDA,
++};
++
++static ClutterVirtualInputDevice *app_teclado, *app_puntero, *app_tactil;
++
++static ClutterVirtualInputDevice *
++dispositivo_de_la_app (MetaBackend                *backend,
++                       ClutterVirtualInputDevice **dispositivo,
++                       ClutterInputDeviceType      tipo)
++{
++  if (!*dispositivo)
++    *dispositivo = clutter_seat_create_virtual_device (meta_backend_get_default_seat (backend), tipo);
++  return *dispositivo;
++}
++
++static gboolean
++posicion_de_la_app (MetaBackend *backend,
++                    float        x,
++                    float        y,
++                    double      *sx,
++                    double      *sy)
++{
++  MetaLogicalMonitor *monitor =
++    meta_monitor_manager_get_primary_logical_monitor (meta_backend_get_monitor_manager (backend));
++  MtkRectangle area;
++  double escala = 1.0;
++
++  if (!monitor)
++    return FALSE;
++  area = meta_logical_monitor_get_layout (monitor);
++  if (meta_backend_is_stage_views_scaled (backend))
++    escala = meta_logical_monitor_get_scale (monitor);
++  *sx = area.x + x / escala;
++  *sy = area.y + y / escala;
++  return TRUE;
++}
++
++static gboolean
++evento_de_la_app (int          fd,
++                  GIOCondition condicion,
++                  gpointer     datos)
++{
++  MetaBackend *backend = datos;
++  EventoApp e;
++  double x, y;
++  int i;
++
++  if (recv (fd, &e, sizeof e, 0) != sizeof e)
++    {
++      close (fd);
++      return G_SOURCE_REMOVE;
++    }
++
++  switch (e.tipo)
++    {
++    case APP_TOQUE_BAJA:
++      if (posicion_de_la_app (backend, e.x, e.y, &x, &y))
++        clutter_virtual_input_device_notify_touch_down (
++          dispositivo_de_la_app (backend, &app_tactil, CLUTTER_TOUCHSCREEN_DEVICE),
++          CLUTTER_CURRENT_TIME, e.a, x, y);
++      break;
++    case APP_TOQUE_MUEVE:
++      if (posicion_de_la_app (backend, e.x, e.y, &x, &y))
++        clutter_virtual_input_device_notify_touch_motion (
++          dispositivo_de_la_app (backend, &app_tactil, CLUTTER_TOUCHSCREEN_DEVICE),
++          CLUTTER_CURRENT_TIME, e.a, x, y);
++      break;
++    case APP_TOQUE_SUBE:
++      clutter_virtual_input_device_notify_touch_up (
++        dispositivo_de_la_app (backend, &app_tactil, CLUTTER_TOUCHSCREEN_DEVICE),
++        CLUTTER_CURRENT_TIME, e.a);
++      break;
++    case APP_TECLA:
++      clutter_virtual_input_device_notify_keyval (
++        dispositivo_de_la_app (backend, &app_teclado, CLUTTER_KEYBOARD_DEVICE),
++        CLUTTER_CURRENT_TIME, e.a,
++        e.x != 0 ? CLUTTER_KEY_STATE_PRESSED : CLUTTER_KEY_STATE_RELEASED);
++      break;
++    case APP_PUNTERO:
++      if (posicion_de_la_app (backend, e.x, e.y, &x, &y))
++        clutter_virtual_input_device_notify_absolute_motion (
++          dispositivo_de_la_app (backend, &app_puntero, CLUTTER_POINTER_DEVICE),
++          CLUTTER_CURRENT_TIME, x, y);
++      break;
++    case APP_BOTON: /* a = botón de evdev (BTN_LEFT = 0x110) */
++      clutter_virtual_input_device_notify_button (
++        dispositivo_de_la_app (backend, &app_puntero, CLUTTER_POINTER_DEVICE),
++        CLUTTER_CURRENT_TIME, meta_evdev_button_to_clutter (e.a),
++        e.x != 0 ? CLUTTER_BUTTON_STATE_PRESSED : CLUTTER_BUTTON_STATE_RELEASED);
++      break;
++    case APP_RUEDA: /* a = eje (0 vertical, 1 horizontal), x = pasos */
++      for (i = 0; i < abs ((int) e.x); i++)
++        clutter_virtual_input_device_notify_discrete_scroll (
++          dispositivo_de_la_app (backend, &app_puntero, CLUTTER_POINTER_DEVICE),
++          CLUTTER_CURRENT_TIME,
++          e.a == 0 ? (e.x < 0 ? CLUTTER_SCROLL_UP : CLUTTER_SCROLL_DOWN)
++                   : (e.x < 0 ? CLUTTER_SCROLL_LEFT : CLUTTER_SCROLL_RIGHT),
++          CLUTTER_SCROLL_SOURCE_WHEEL);
++      break;
++    }
++  return G_SOURCE_CONTINUE;
++}
++
++static gboolean
++conexion_de_la_app (int          fd,
++                    GIOCondition condicion,
++                    gpointer     datos)
++{
++  int c = accept4 (fd, NULL, NULL, SOCK_CLOEXEC);
++
++  if (c >= 0)
++    g_unix_fd_add (c, G_IO_IN | G_IO_HUP | G_IO_ERR, evento_de_la_app, datos);
++  return G_SOURCE_CONTINUE;
++}
++
++static void
++escucha_entrada_de_la_app (MetaBackend *backend)
++{
++  struct sockaddr_un dir = { .sun_family = AF_UNIX };
++  int s;
++
++  if (!g_getenv ("UBUNTU_MOVIL_BUFERES"))
++    return;
++  g_strlcpy (dir.sun_path, "/tmp/vista-entrada.sock", sizeof dir.sun_path);
++  unlink (dir.sun_path);
++  s = socket (AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
++  if (s < 0 || bind (s, (struct sockaddr *) &dir, sizeof dir) != 0 || listen (s, 2) != 0)
++    {
++      g_warning ("Ubuntu Móvil: no se pudo abrir %s", dir.sun_path);
++      if (s >= 0)
++        close (s);
++      return;
++    }
++  g_unix_fd_add (s, G_IO_IN, conexion_de_la_app, backend);
++}
++
+ static void
+ meta_backend_post_init (MetaBackend *backend)
+ {
+@@ -1237,6 +1391,8 @@
+   META_BACKEND_GET_CLASS (backend)->post_init (backend);
+ 
+   meta_settings_post_init (priv->settings);
++
++  escucha_entrada_de_la_app (backend);
+ }
+ 
+ static gboolean

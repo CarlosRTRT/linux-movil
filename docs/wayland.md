@@ -2,8 +2,8 @@
 
 Interruptor «GNOME en Wayland» (Ubuntu GNOME con el modo rápido). Sin servidor X: `gnome-shell --wayland --headless`
 dibuja un monitor virtual con la resolución del teléfono; `puente` (build-support/wayland/puente.c) recibe sus cuadros
-por PipeWire (sesión de escritorio remoto de mutter) y se los pasa a la app, que los muestra en una SurfaceView
-(`WaylandActivity`, `libvista.so`) y le devuelve toques, teclas y ratón. Con el mutter parchado
+por PipeWire (captura de pantalla de mutter) y se los pasa a la app, que los muestra en una SurfaceView
+(`WaylandActivity`, `libvista.so`). Toques, teclas y ratón van de la app directo a mutter. Con el mutter parchado
 (`build-support/wayland/compila-mutter.sh`; la sesión baja el de la versión instalada del release `mutter-propio`) mutter
 pinta directo en AHardwareBuffers de la app: sin copias. Las apps
 dibujan con la Adreno (Mesa del sistema, KGSL, `FD_KGSL_ENABLE_DMABUF=1` vía gpu-select.so). Lo lanza
@@ -73,7 +73,7 @@ La app y `puente` la anotan solas en cada toque inicial (el primer cuadro que ll
 sirve con el escritorio quieto):
 - `adb logcat -s vista` → `latencia: toque→cuadro A ms, →tomado B ms, →pantalla C ms`: desde la hora del MotionEvent
   hasta que llega el cuadro, SurfaceFlinger lo toma (latch) y sale en pantalla (valla de presentación).
-- `/tmp/puente.log` → `latencia toque→cuadro de PipeWire D ms (fecha de mutter +E ms)`: desde que el toque llega a
+- Sin entrada directa (mutter sin parchar), `/tmp/puente.log` → `latencia toque→cuadro de PipeWire D ms (fecha de mutter +E ms)`: desde que el toque llega a
   `puente` hasta que PipeWire le da el cuadro, y el momento de presentación que mutter le puso.
 
 No incluye el escaneo del panel táctil (antes de la hora del MotionEvent). Medición: 30 toques con `input tap` al reloj
@@ -146,3 +146,21 @@ del compositor), S23 Ultra a 120 Hz, alternando con y sin reloj (13 dic 2026):
 Varía de una sesión a otra: en la mayoría casi no repite, en alguna queda cerca de sin reloj. Cuando un cuadro tarda más
 de un refresco (el glFinish espera a la GPU, compartida con las apps) pierde su toma y se
 repite uno; sacar la copia (fase 2) le da más margen. Un margen de 1–1,5 ms no bajó la latencia de forma clara.
+
+## Entrada directa (sin escritorio remoto)
+
+Antes la app le pasaba toques, teclas y ratón a `puente`, que los inyectaba por D-Bus con una sesión de escritorio
+remoto de mutter (RemoteDesktop), y la captura iba enlazada a esa sesión. Ahora, con el mutter parchado:
+
+- `mutter-entrada-app.patch` (en `meta-backend.c`): mutter escucha en `/tmp/vista-entrada.sock` los mismos mensajes
+  `struct vista_evento` y los entra por dispositivos virtuales propios (teclado, puntero, pantalla táctil), con la misma
+  conversión de coordenadas que la captura (píxeles del monitor → escena, según la escala) y de botones de evdev.
+- `libvista.so` se conecta ahí y manda la entrada a mutter; si no está (mutter de Ubuntu, modo con copia), a `puente`
+  como antes.
+- `puente` con nuestro mutter (`UBUNTU_MOVIL_BUFERES`) pide solo la captura (ScreenCast), sin RemoteDesktop.
+- Revisión de los parches `+3` en el release `mutter-propio`.
+
+Probado (13 dic 2026): toques (abre y cierra el calendario), teclado en la terminal (la primera tecla ya no se pierde:
+el truco del Shift suelto era de RemoteDesktop), rueda del ratón, movimiento y clic (se abre Archivos desde el dock).
+Toque → pantalla igual que antes (~33–35 ms; el salto por D-Bus era ~0,2 ms). Sin el mutter publicado la sesión vuelve
+a la copia con RemoteDesktop y la entrada sigue andando.
