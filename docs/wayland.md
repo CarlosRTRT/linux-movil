@@ -29,7 +29,7 @@ Una pasada de cada uno (7 dic 2026).
 | glmark2 refract | 363 FPS · 114 % | 398 FPS · 45 % | +10 % FPS, 2,8× por CPU |
 
 En escenas livianas X11 da más FPS en bruto (muy por encima de los 120 Hz de la pantalla) a costa del doble de CPU; en
-las pesadas Wayland gana en las dos cosas. No medido: latencia de toque a imagen (hace falta una cámara rápida).
+las pesadas Wayland gana en las dos cosas. Latencia del toque a la pantalla: más abajo.
 
 Frecuencia: el monitor virtual se crea a la frecuencia máxima de la pantalla (`WxH@120` en el S23 Ultra); sin ella mutter
 usa 60 Hz. Cuadros que SurfaceFlinger mostró de la capa de GNOME con glmark2 terrain: 48/s a 60 Hz, 70–98/s a 120 Hz
@@ -66,3 +66,31 @@ conexión.
 | terrain | — | 281 FPS |
 
 Las apps Wayland siguen igual (build ~1220). GIMP 2.10 (2D por glamor) y sus menús se ven bien.
+
+## Latencia del toque a la pantalla
+
+La app y `puente` la anotan solas en cada toque inicial (el primer cuadro que llega después se toma como su respuesta;
+sirve con el escritorio quieto):
+- `adb logcat -s vista` → `latencia: toque→cuadro A ms, →tomado B ms, →pantalla C ms`: desde la hora del MotionEvent
+  hasta que llega el cuadro, SurfaceFlinger lo toma (latch) y sale en pantalla (valla de presentación).
+- `/tmp/puente.log` → `latencia toque→cuadro de PipeWire D ms (fecha de mutter +E ms)`: desde que el toque llega a
+  `puente` hasta que PipeWire le da el cuadro, y el momento de presentación que mutter le puso.
+
+No incluye el escaneo del panel táctil (antes de la hora del MotionEvent). Medición: 30 toques con `input tap` al reloj
+de la barra (abre y cierra el calendario), uno cada 0,8 s, S23 Ultra a 120 Hz (12 dic 2026). Para partir el tramo de
+mutter se le pusieron marcas de tiempo temporales (no publicadas). Medianas:
+
+| Tramo | ms |
+|---|---|
+| Android entrega el toque, `puente` lo inyecta por D-Bus; el cuadro vuelve de `puente` a la app | ~3 |
+| mutter: espera al siguiente cuadro de su reloj (120 Hz) y GNOME Shell arma la escena | ~10 |
+| GPU: dibujar el escritorio (el primer cuadro tras un rato quieto; en una animación seguida, ~7) | ~10 |
+| GPU: copiarlo al búfer de la app (+ glFinish) | ~2,3 |
+| PipeWire hasta `puente` | ~1 |
+| Android: SurfaceFlinger lo toma en su siguiente vsync | ~5 |
+| y sale en pantalla un refresco después | ~8 |
+| **Total, toque → pantalla** | **~41** |
+
+El salto por D-Bus (`NotifyTouchDown` de RemoteDesktop) cuesta ~0,44 ms ida y vuelta (`Peer.Ping` a mutter, 200
+veces): pasar la entrada directo a mutter no cambiaría la latencia. Sacar PipeWire ahorraría ~1 ms. Lo grande es la GPU
+dibujando el escritorio y las dos esperas a relojes que no están alineados (el de mutter y el vsync de Android).

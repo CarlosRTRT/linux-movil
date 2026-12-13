@@ -38,6 +38,7 @@ static guint fuente_cliente;                 /* vigilancia del socket de la app 
 static struct pw_buffer *en_app[EN_APP_MAX], *pendiente;
 static gboolean iniciada;                    /* la sesión arranca con la primera app: mutter le pide los búferes */
 static uint32_t generacion = 1, app_actual = 1;  /* ids de búfer y número de conexión de la app */
+static gint64 marca_toque;                   /* µs (CLOCK_MONOTONIC) del último toque inicial sin cuadro todavía */
 
 /* Datos por búfer de PipeWire (b->user_data). */
 struct mio { uint32_t id, enviado_a; }; /* enviado_a: conexión de la app que ya tiene su descriptor */
@@ -98,6 +99,14 @@ static void al_procesar(void *datos) {
     /* sin píxeles (solo metadatos del cursor) o en otro tipo de memoria: se devuelve */
     static int visto; if (!visto++) fprintf(stderr, "puente: primer búfer tipo %u tamaño %u\n", d->type, d->chunk->size);
     if ((d->type != SPA_DATA_MemFd && d->type != SPA_DATA_DmaBuf) || !d->chunk->size) { devuelve(b); return; }
+    /* latencia: del toque que llegó de la app al primer cuadro que da PipeWire (la app mide el resto, ver vista.c) */
+    if (marca_toque) {
+        gint64 t = g_get_monotonic_time() - marca_toque;
+        struct spa_meta_header *h = spa_buffer_find_meta_data(b->buffer, SPA_META_Header, sizeof *h);
+        if (t < 500000) fprintf(stderr, "puente: latencia toque→cuadro de PipeWire %.1f ms (fecha de mutter %+.1f ms)\n", t / 1e3,
+                                h ? (h->pts / 1000 - marca_toque) / 1e3 : 0.0);
+        marca_toque = 0;
+    }
     /* sin app o con la app llena se guarda el más nuevo: mutter solo manda cuadros cuando algo cambia */
     if (cliente < 0 || libre_en_app() < 0) { devuelve(pendiente); pendiente = b; return; }
     manda(b);
@@ -123,7 +132,9 @@ static void al_cambiar_param(void *datos, uint32_t id, const struct spa_pod *par
     uint8_t mem[256]; struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(mem, sizeof mem);
     const struct spa_pod *p = spa_pod_builder_add_object(&pb, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
         SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(1 << (mod ? SPA_DATA_DmaBuf : SPA_DATA_MemFd)));
-    pw_stream_update_params(pw_flujo, &p, 1);
+    const struct spa_pod *ps[2] = { p, spa_pod_builder_add_object(&pb, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, /* fecha de mutter */
+        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header), SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_header))) };
+    pw_stream_update_params(pw_flujo, ps, 2);
 }
 
 /* Formato pedido: BGRx/BGRA de cualquier tamaño; con `lineal`, en dma-buf con modificador LINEAR. */
@@ -183,7 +194,8 @@ static gboolean lee_app(int fd, GIOCondition cond, gpointer datos) {
             if (en_app[i] && ((struct mio *)en_app[i]->user_data)->id == e.a) { devuelve(en_app[i]); en_app[i] = NULL; }
         if (pendiente && libre_en_app() >= 0) { struct pw_buffer *b = pendiente; pendiente = NULL; manda(b); }
         break;
-    case VISTA_TOQUE_BAJA: inyecta("NotifyTouchDown", g_variant_new("(sudd)", flujo, e.a, (double)e.x, (double)e.y)); break;
+    case VISTA_TOQUE_BAJA: if (!marca_toque) marca_toque = g_get_monotonic_time();
+                           inyecta("NotifyTouchDown", g_variant_new("(sudd)", flujo, e.a, (double)e.x, (double)e.y)); break;
     case VISTA_TOQUE_MUEVE: inyecta("NotifyTouchMotion", g_variant_new("(sudd)", flujo, e.a, (double)e.x, (double)e.y)); break;
     case VISTA_TOQUE_SUBE: inyecta("NotifyTouchUp", g_variant_new("(u)", e.a)); break;
     case VISTA_TECLA: inyecta("NotifyKeyboardKeysym", g_variant_new("(ub)", e.a, e.x != 0)); break;
