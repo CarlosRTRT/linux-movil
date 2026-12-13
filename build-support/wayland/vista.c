@@ -18,6 +18,7 @@
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <android/surface_control.h>
+#include <fcntl.h>
 #include <linux/sync_file.h>
 #include <poll.h>
 #include <pthread.h>
@@ -157,16 +158,56 @@ static int64_t hora_valla(int fd) {
     return t;
 }
 
+/* ---------- reloj de Android para mutter ---------- */
+/* mutter (mutter-reloj-app.patch) no tiene vblank: lee de <rootfs>/tmp/vista-reloj cuándo tomó SurfaceFlinger el
+ * último cuadro y el periodo de la pantalla, y con esa rejilla pone su reloj de cuadros en fase con el de Android. */
+#define RELOJ_MAGIA 0x6a6f6c6572ULL /* "reloj" */
+static int fd_reloj = -1;
+static volatile int64_t periodo_ns;
+
+static void publica_reloj(int64_t toma) {
+    static int64_t base, periodo_base; /* toma de referencia: se mantiene mientras la fase no se corra más de 0,5 ms */
+    int64_t p = periodo_ns;
+    if (fd_reloj < 0 || toma <= 0 || !p) return;
+    if (base && p == periodo_base) {
+        int64_t e = (toma - base) % p;
+        if (e > p / 2) e -= p; else if (e < -p / 2) e += p;
+        if (e > -500000 && e < 500000) { if (toma - base < 10000000000LL) return; toma -= e; } /* el vaivén de SurfaceFlinger no mueve la rejilla */
+    }
+    base = toma; periodo_base = p;
+    struct { uint64_t magia; int64_t toma_ns, periodo_ns; uint64_t control; } r =
+        { RELOJ_MAGIA, toma, p, RELOJ_MAGIA ^ (uint64_t)toma ^ (uint64_t)p };
+    pwrite(fd_reloj, &r, sizeof r, 0);
+}
+
 /* ---------- mostrar sin copias ---------- */
 struct anterior { uint32_t id; ASurfaceControl *sc; int64_t toque, llegada; };
 
 /* SurfaceFlinger ya mostró el cuadro nuevo: el anterior se devuelve cuando pase su valla de liberación. */
 static void al_completar(void *ctx, ASurfaceTransactionStats *stats) {
     struct anterior *a = ctx;
+    int64_t latch = ASurfaceTransactionStats_getLatchTime(stats);
+    publica_reloj(latch);
+    /* Fluidez, cada 600 cuadros: cuánto esperan a que SurfaceFlinger los tome, refrescos que repiten el cuadro
+     * anterior (huecos de hasta 3; más largos son pausas) y cuadros que SurfaceFlinger tomó junto con otro */
+    static int64_t espera, cuadros, primera, previa, repetidos, descartados;
+    int64_t p = periodo_ns;
+    if (latch > a->llegada) {
+        if (previa && p) {
+            int64_t d = latch - previa;
+            if (d < p / 2) descartados++; else if (d < 3 * p) repetidos += (d + p / 2) / p - 1;
+        }
+        if (!primera) primera = latch;
+        previa = latch; espera += latch - a->llegada; cuadros++;
+    }
+    if (cuadros == 600) {
+        LOG("fluidez: 600 cuadros en %.2f s, espera a SurfaceFlinger %.1f ms, refrescos repetidos %lld, descartados %lld",
+            (previa - primera) / 1e9, espera / 600 / 1e6, (long long)repetidos, (long long)descartados);
+        espera = cuadros = primera = repetidos = descartados = 0;
+    }
     if (a->toque) {
         int vp = ASurfaceTransactionStats_getPresentFenceFd(stats);
         int64_t pantalla = vp >= 0 ? hora_valla(vp) : 0;
-        int64_t latch = ASurfaceTransactionStats_getLatchTime(stats);
         LOG("latencia: toque→cuadro %.1f ms, →tomado %.1f ms, →pantalla %.1f ms", (a->llegada - a->toque) / 1e6,
             (latch - a->toque) / 1e6, pantalla ? (pantalla - a->toque) / 1e6 : -1.0);
     }
@@ -194,7 +235,8 @@ static void muestra_ahb(const struct vista_cuadro *c, AHardwareBuffer *b) {
     struct anterior *a = calloc(1, sizeof *a);
     a->id = en_pantalla != c->id ? en_pantalla : 0; /* redibujar el mismo no suelta nada */
     int64_t m = marca_toque, n = ahora();
-    if (m) { marca_toque = 0; if (n - m < 500000000LL) { a->toque = m; a->llegada = n; } } /* más de 0,5 s: no era suyo */
+    a->llegada = n;
+    if (m) { marca_toque = 0; if (n - m < 500000000LL) a->toque = m; } /* más de 0,5 s: no era suyo */
     a->sc = sc; ASurfaceControl_acquire(sc);
     ARect origen = { 0, 0, c->ancho, c->alto };
     ARect destino = { 0, 0, ANativeWindow_getWidth(ventana), ANativeWindow_getHeight(ventana) };
@@ -308,6 +350,10 @@ JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeIniciar(JNI
     /* el socket de búferes va al lado: .../tmp/vista.sock -> .../tmp/vista-buf.sock */
     strcpy(ruta_buferes, ruta);
     strcpy(strrchr(ruta_buferes, '/'), strrchr(VISTA_SOCK_BUFERES, '/'));
+    char ruta_reloj[108];
+    strcpy(ruta_reloj, ruta);
+    strcpy(strrchr(ruta_reloj, '/'), "/vista-reloj");
+    fd_reloj = open(ruta_reloj, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     pthread_t t;
     pthread_create(&t, NULL, hilo_buferes, NULL); pthread_detach(t);
     pthread_create(&t, NULL, hilo, NULL); pthread_detach(t);
@@ -337,6 +383,11 @@ JNIEXPORT jint JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeTamano(JNIE
 JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeEvento(JNIEnv *env, jclass k, jint tipo, jint a,
                                                                            jfloat x, jfloat y) {
     manda(tipo, a, x, y);
+}
+
+/* Frecuencia de la pantalla en Hz (cambia con la tasa adaptable), para el reloj de mutter. */
+JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeFrecuencia(JNIEnv *env, jclass k, jfloat hz) {
+    periodo_ns = hz > 1 ? (int64_t)(1e9 / hz) : 0;
 }
 
 /* Toque inicial con su hora de Android (MotionEvent, CLOCK_MONOTONIC en ns), para medir la latencia. */

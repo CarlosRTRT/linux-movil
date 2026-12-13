@@ -3,6 +3,7 @@ package com.coddily.ubuntu
 import android.app.Activity
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -62,6 +63,21 @@ class WaylandActivity : Activity() {
         vista.isFocusable = true
         vista.requestFocus()
         nativeIniciar(File(filesDir, "rootfs/tmp/vista.sock").path)
+        // mutter pone su reloj de cuadros en fase con la pantalla (ver vista.c): necesita su frecuencia, que cambia
+        frecuencia()
+        getSystemService(DisplayManager::class.java).registerDisplayListener(pantalla, null)
+    }
+
+    @Suppress("DEPRECATION") private fun frecuencia() = nativeFrecuencia(windowManager.defaultDisplay.refreshRate)
+    private val pantalla = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        override fun onDisplayChanged(id: Int) = frecuencia()
+    }
+
+    override fun onDestroy() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(pantalla)
+        super.onDestroy()
     }
 
     /** Coordenadas de la vista -> píxeles del monitor virtual (el cuadro se estira a toda la vista). */
@@ -150,5 +166,6 @@ class WaylandActivity : Activity() {
         @JvmStatic external fun nativeTamano(): Int
         @JvmStatic external fun nativeEvento(tipo: Int, a: Int, x: Float, y: Float)
         @JvmStatic external fun nativeMarca(t: Long)
+        @JvmStatic external fun nativeFrecuencia(hz: Float)
     }
 }

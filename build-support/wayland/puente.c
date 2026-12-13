@@ -33,8 +33,9 @@ static struct pw_stream *pw_flujo;
 static struct spa_video_info_raw formato;
 static int servidor = -1, cliente = -1;
 static guint fuente_cliente;                 /* vigilancia del socket de la app en el bucle */
-/* Búferes que tiene la app (el de pantalla y el nuevo, ver vista.h) y el más nuevo en espera. */
-#define EN_APP_MAX 2
+/* Búferes que tiene la app (ver vista.h) y el más nuevo en espera. Con dos, a 120 Hz se perdían cuadros: el de
+ * pantalla vuelve recién cuando sale el siguiente, un refresco después de que SurfaceFlinger lo toma. */
+#define EN_APP_MAX 3
 static struct pw_buffer *en_app[EN_APP_MAX], *pendiente;
 static gboolean iniciada;                    /* la sesión arranca con la primera app: mutter le pide los búferes */
 static uint32_t generacion = 1, app_actual = 1;  /* ids de búfer y número de conexión de la app */

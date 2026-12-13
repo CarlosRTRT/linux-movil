@@ -112,3 +112,37 @@ app), así que `gpu-select.so` se la devuelve solo a gnome-shell; sus hijos (Xwa
 
 Las animaciones del escritorio salen más fluidas; la latencia casi no cambia (el primer cuadro tras el toque sigue
 costando ~9 ms de GPU). Forzar `gmem` o `nogmem` daba lo mismo: lo que cuenta es quitar `noubwc`.
+
+## Reloj de Android (mutter al ritmo de la pantalla)
+
+El monitor virtual de mutter no tiene vblank: daba cada cuadro por «presentado» al terminarlo, así que su reloj de
+cuadros iba suelto respecto del de Android. Cada cuadro esperaba al azar a que SurfaceFlinger lo tomara y los dos
+relojes de 120 Hz se desfasaban: refrescos que repetían el cuadro anterior aunque GNOME pudiera dar más.
+
+- `libvista.so` publica en `<rootfs>/tmp/vista-reloj` cuándo tomó SurfaceFlinger su último cuadro (latch) y el periodo
+  de la pantalla (`Display.refreshRate`, se actualiza si cambia). La rejilla solo se mueve si la fase se corre más de
+  0,5 ms: el vaivén normal de SurfaceFlinger no la toca.
+- `mutter-reloj-app.patch`: en el cambio de búfer del monitor virtual, mutter toma esa rejilla como si fuera el vblank
+  de una pantalla. Apunta a terminar cada cuadro `UBUNTU_MOVIL_MARGEN_US` (2500) antes de una toma y, con las medidas de
+  cuánto tarda en dibujar (el cambio de búfer es después del glFinish), arranca cada cuadro a tiempo. Con el reloj
+  activo se salta el límite de cuadros de la captura: descartaba los que llegaban un periodo menos unos µs después del
+  anterior. `UBUNTU_MOVIL_SIN_RELOJ=1` en `/root/.sesion-env` lo apaga. Sin el archivo (una app vieja) todo queda como
+  antes.
+- `puente` deja a la app tener tres cuadros (el de pantalla, el que SurfaceFlinger ya tomó y el nuevo): el de pantalla
+  vuelve recién cuando sale el siguiente.
+- El release `mutter-propio` lleva la revisión de los parches en la versión (`+2`, en `compila-mutter.sh` y
+  `sesion-wayland.sh`), para que quien ya tiene el anterior baje el nuevo.
+
+La app anota la fluidez cada 600 cuadros (`adb logcat -s vista` → `fluidez: 600 cuadros en X s, espera a
+SurfaceFlinger A ms, refrescos repetidos R, descartados D`). Medición con `es2gears_wayland` en ventana (sigue el ritmo
+del compositor), S23 Ultra a 120 Hz, alternando con y sin reloj (13 dic 2026):
+
+| | sin reloj | reloj de Android |
+|---|---|---|
+| Cuadros por segundo (600 cuadros) | 103–104 | 102–120 |
+| Refrescos que repiten cuadro, cada 600 cuadros | 89–100 (siempre) | 1–109, mediana ~32 (11 ventanas) |
+| Toque → pantalla (30 toques al reloj de la barra) | 36,7–37,0 ms | 33,6–36,4 ms (34,6 con el publicado) |
+
+Varía de una sesión a otra: en la mayoría casi no repite, en alguna queda cerca de sin reloj. Cuando un cuadro tarda más
+de un refresco (el glFinish espera a la GPU, compartida con las apps) pierde su toma y se
+repite uno; sacar la copia (fase 2) le da más margen. Un margen de 1–1,5 ms no bajó la latencia de forma clara.
