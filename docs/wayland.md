@@ -94,3 +94,21 @@ mutter se le pusieron marcas de tiempo temporales (no publicadas). Medianas:
 El salto por D-Bus (`NotifyTouchDown` de RemoteDesktop) cuesta ~0,44 ms ida y vuelta (`Peer.Ping` a mutter, 200
 veces): pasar la entrada directo a mutter no cambiaría la latencia. Sacar PipeWire ahorraría ~1 ms. Lo grande es la GPU
 dibujando el escritorio y las dos esperas a relojes que no están alineados (el de mutter y el vsync de Android).
+
+### UBWC en gnome-shell
+
+`start.sh` les quita a todos la compresión UBWC (`FD_MESA_DEBUG=noubwc`): termux-x11 lee los cuadros como memoria
+lineal y, comprimidos, parpadean. En Wayland lo que dibuja mutter no sale de él (la GPU lo copia al búfer lineal de la
+app), así que `gpu-select.so` se la devuelve solo a gnome-shell; sus hijos (Xwayland, las apps que lanza) vuelven a
+`noubwc`. Mismo método que arriba, alternando dos veces cada variante (12 dic 2026):
+
+| | todo `noubwc` | gnome-shell con UBWC |
+|---|---|---|
+| GPU por cuadro, animación del calendario | 7,1–7,2 ms | 4,6 ms |
+| Cuadros en la misma animación (30 toques) | 311–327 | 381–384 |
+| Copia al búfer de la app | 2,3 ms | 1,8 ms |
+| Toque → pantalla | 39,2–40,1 ms | 38,1–39,6 ms |
+| Cuadros de GNOME por segundo con glmark2 terrain en ventana | 104 | 106 |
+
+Las animaciones del escritorio salen más fluidas; la latencia casi no cambia (el primer cuadro tras el toque sigue
+costando ~9 ms de GPU). Forzar `gmem` o `nogmem` daba lo mismo: lo que cuenta es quitar `noubwc`.

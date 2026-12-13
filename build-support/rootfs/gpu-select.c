@@ -65,6 +65,16 @@ __attribute__((constructor)) static void gpu_select(void) {
         unsetenv("FD_KGSL_ENABLE_DMABUF"); // las apps quedan como antes
     }
 
+    // Sesión Wayland: gnome-shell con la compresión UBWC que start.sh les quita a todos (el servidor X leía los cuadros
+    // como lineales y parpadeaban). Lo que dibuja mutter no sale de él: la GPU lo copia al búfer lineal de la app. Le
+    // baja la GPU de 7,2 a 4,4 ms por cuadro animado (docs/wayland.md). Sus hijos (Xwayland, apps) vuelven a noubwc.
+    const char *fd = getenv("FD_MESA_DEBUG");
+    if (wayland && strcmp(nombre, "gnome-shell") == 0 && fd && strcmp(fd, "noubwc") == 0) {
+        unsetenv("FD_MESA_DEBUG");
+        setenv("UBUNTU_MOVIL_FD_MESA_DEBUG", "noubwc", 1);
+    } else if (!fd && (fd = getenv("UBUNTU_MOVIL_FD_MESA_DEBUG")))
+        setenv("FD_MESA_DEBUG", fd, 1);
+
     if (strcmp(nombre, "gnome-shell") == 0)
         setenv("glx_extension_override", "-GLX_OML_sync_control -GLX_SGI_video_sync -GLX_INTEL_swap_event", 1);
     else if (propio && strncmp(nombre, "firefox", 7) == 0)
