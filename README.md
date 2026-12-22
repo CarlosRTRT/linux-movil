@@ -22,6 +22,7 @@ Ubuntu Móvil is an Android app that runs a full Linux desktop (Ubuntu GNOME, Ub
 - **Modo rápido (experimental)**: el escritorio corre sin PRoot, con un traductor propio de llamadas al sistema. Lanzar procesos es ~5 veces más rápido y trabajar con archivos ~20 veces; funcionan Firefox, VS Code, compiladores, binarios estáticos y programas en Go. En los tres escritorios. Ver [Modo rápido](#modo-rápido-el-traductor-sin-proot).
 - **Una sola app**: lleva su propio servidor X; no necesitas instalar Termux ni Termux:X11.
 - **GNOME en Wayland (experimental)**: GNOME sin servidor X, dibujado por la GPU directo en la pantalla de Android, a 120 Hz y con un teclado en pantalla propio. En reposo usa 1 % de CPU (10 % en X11) y 40 % menos memoria. Ver [GNOME en Wayland](#gnome-en-wayland-experimental).
+- **Programas de Windows (experimental)**: abre archivos `.exe` y juegos de Direct3D 8 a 11 con doble toque, con Wine y la GPU. Ver [Programas de Windows](#programas-de-windows-experimental).
 - **Firefox** oficial de Mozilla, usuario normal con `sudo` sin contraseña.
 - **Sonido** por el altavoz o los auriculares del teléfono, también en modo rápido.
 - **En español**, con la zona horaria, la hora (12/24 h) y el idioma del teléfono.
@@ -152,6 +153,19 @@ gnome-shell (mutter, monitor virtual WxH@120) ──► AHardwareBuffers de la a
 
 Arquitectura, mediciones y pendientes: **[docs/wayland.md](docs/wayland.md)**.
 
+### Programas de Windows (experimental)
+
+El interruptor **«Programas de Windows (experimental)»** (requiere Ubuntu, el modo rápido y una Adreno) instala en el próximo arranque del escritorio, con [`wine-setup.sh`](app/src/main/assets/wine-setup.sh):
+
+- [Hangover](https://github.com/AndreRH/hangover) 12.0-rc3: Wine compilado para ARM, que solo traduce el código del programa y no el de Windows: Box64 para programas de 32 bits y FEX para los de 64.
+- [DXVK](https://github.com/doitsujin/dxvk) 3.2.1: Direct3D 8 a 11 sobre Vulkan (nuestro Turnip).
+
+Después, un `.exe` o `.msi` se abre con doble toque en Archivos, o con `wine programa.exe` en la terminal. La primera vez se prepara la carpeta de Windows (`~/.wine`), que tarda un poco. Si se desactiva el interruptor se quita Wine, pero `~/.wine`, con los programas instalados, se conserva.
+
+En el S23 Ultra, Unigine Valley (Direct3D 11) va a 27–40 FPS. Sin probar: Direct3D 12, mandos y juegos comerciales.
+
+**Fallo conocido (también sin Wine):** en GNOME, mientras un programa 3D dibuja en ventana sin límite de FPS, a ratos el fondo, el dock y la barra salen negros; al cerrarlo vuelven. Ocurre cuando la GPU trabaja a la vez para Android: en algunos núcleos de la GPU el shader de GNOME no entrega su resultado. La causa sigue sin encontrarse.
+
 ### La GPU
 
 - **Mesa para contenedores Android** ([lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container)): `freedreno` (OpenGL nativo sobre KGSL) y `Turnip` (Vulkan). Una compilación para Ubuntu 24.04 y otra para Debian testing (la base de Kali). Se descarga al instalar, se verifica su SHA-256 y se **retiene** (`apt-mark hold`) para que una actualización del sistema no la pise.
@@ -208,6 +222,7 @@ app/src/main/assets/
   start.sh           Arranque de la sesión (se ejecuta dentro del sistema)
   sesion-rapida.sh   Sesión del modo rápido (a través del traductor)
   sesion-wayland.sh  Sesión de GNOME en Wayland      wayland-setup.sh  PipeWire
+  wine-setup.sh      Instala o quita Wine y DXVK      wine-lanzador.sh  Orden wine: prepara ~/.wine la primera vez
   puente             Puente entre mutter y la app (fuente en build-support/wayland)
   setup*.sh          Instalación de XFCE, GNOME y Kali
   gpu-setup.sh       Mesa para Adreno      extras.sh   sudo, Firefox y español
@@ -257,7 +272,7 @@ adb shell am start --activity-single-top -n com.coddily.ubuntu/.MainActivity --e
 adb shell run-as com.coddily.ubuntu cat files/setup.log                                            # registro con hora
 ```
 
-`flavor` acepta `Xfce`, `Gnome` y `Kali`. `--ez rapido true` (o `false`) activa o desactiva el modo rápido sin tocar la pantalla, `--ez wayland true` (o `false`) GNOME en Wayland, y `--ez abrir true` abre la pantalla del escritorio en marcha. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` (`/root/.sesion-env` en modo rápido) se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar). `/root/.x11-env` agrega variables al servidor X (una por línea, `NOMBRE=valor`).
+`flavor` acepta `Xfce`, `Gnome` y `Kali`. `--ez rapido true` (o `false`) activa o desactiva el modo rápido sin tocar la pantalla, `--ez wayland true` (o `false`) GNOME en Wayland, `--ez wine true` (o `false`) los programas de Windows, y `--ez abrir true` abre la pantalla del escritorio en marcha. Con `/root/.x11-debug` dentro del sistema se activa el registro del servidor X, y `/root/.session-env` (`/root/.sesion-env` en modo rápido) se ejecuta al arrancar la sesión (útil para probar variables de entorno sin recompilar). `/root/.x11-env` agrega variables al servidor X (una por línea, `NOMBRE=valor`).
 
 Si algo se congela: `/proc/<pid>/task/*/syscall` muestra en qué llamada está bloqueado cada hilo, y [`build-support/depuracion/pila.c`](build-support/depuracion/pila.c), cargada con `LD_PRELOAD`, hace que con `kill -USR2 <pid>` cada hilo escriba su pila en `/tmp/pila-<pid>.txt` (gdb no sirve en teléfonos cuyo kernel no deja leer la memoria de otro proceso).
 

@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
             Desktop.flavor = runCatching { Flavor.valueOf(prefs.getString("flavor", null)!!) }.getOrDefault(Flavor.Xfce)
         rapido = prefs.getBoolean("rapido", false); Rapido.activado = rapido
         wayland = prefs.getBoolean("wayland", false); Rapido.wayland = wayland
+        wine = prefs.getBoolean("wine", false); Rapido.wine = wine
         debugHook(intent)
         addOnNewIntentListener { debugHook(it) } // también con la app ya abierta
         setContent {
@@ -186,6 +187,7 @@ class MainActivity : ComponentActivity() {
             avisoProcesos = LimiteProcesos.activo(this)
         }
         if (intent.hasExtra("wayland")) elegirWayland(intent.getBooleanExtra("wayland", false)) // GNOME en Wayland sin tocar la UI
+        if (intent.hasExtra("wine")) elegirWine(intent.getBooleanExtra("wine", false)) // programas de Windows sin tocar la UI
         if (intent.getBooleanExtra("abrir", false)) // la pantalla del escritorio en marcha (Wayland o X11)
             if (Desktop.wayland) startActivity(Intent(this, WaylandActivity::class.java)) else X11.show(this)
         if (intent.getStringExtra("do") == "start") start()
@@ -241,6 +243,13 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putBoolean("wayland", on).apply()
     }
 
+    /** Programas de Windows (experimental): ver [Rapido.wine]. Se instala o se quita en el próximo arranque del escritorio. */
+    private var wine by mutableStateOf(false)
+    private fun elegirWine(on: Boolean) {
+        wine = on; Rapido.wine = on
+        prefs.edit().putBoolean("wine", on).apply()
+    }
+
     @Composable
     private fun Home(onPrimary: () -> Unit, onStop: () -> Unit) {
         val phase = Desktop.phase
@@ -289,6 +298,10 @@ class MainActivity : ComponentActivity() {
                     if (rapido && Rapido.aplicaWayland(Desktop.flavor)) {
                         Spacer(Modifier.height(10.dp))
                         WaylandOption()
+                    }
+                    if (rapido && Rapido.aplicaWine(Desktop.flavor)) {
+                        Spacer(Modifier.height(10.dp))
+                        WineOption()
                     }
                 }
                 Spacer(Modifier.height(20.dp))
@@ -469,6 +482,27 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(Modifier.width(12.dp))
                 Switch(checked = wayland, onCheckedChange = null)
+            }
+        }
+    }
+
+    @Composable
+    private fun WineOption() {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(value = wine, role = Role.Switch, onValueChange = ::elegirWine),
+        ) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Programas de Windows (experimental)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Abre archivos .exe y juegos con Wine y la GPU. Al iniciar se descargan unos 310 MB y ocupa unos 2 GB. " +
+                        "Si lo desactivas se quita Wine, pero no tus programas.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = wine, onCheckedChange = null)
             }
         }
     }

@@ -152,6 +152,25 @@ class DesktopService : Service() {
             val c = proot.shell(root, "bash /root/audio-setup.sh") { AppLog.add(it); Desktop.detail = it.take(80) }
             if (c != 0) AppLog.add(">> No se pudo instalar el sonido (código $c): se reintentará en el próximo arranque")
         }
+        val hayWine = File(root, "root/.wine-1-done").exists()
+        if (Rapido.wine && Rapido.aplicaWine(flavor) && !hayWine) {
+            set(Phase.Installing, "Instalando Wine…")
+            copyAsset("wine-lanzador.sh", root)
+            copyAsset("wine-setup.sh", root)
+            val c = proot.shell(root, "bash /root/wine-setup.sh") {
+                val pct = Regex("""(\d+)\.\d%$""").find(it)?.run { groupValues[1].toInt() } // barra de curl -#
+                Desktop.progress = pct?.div(100f)
+                if (pct == null) AppLog.add(it)
+                Desktop.detail = if (pct != null) "Descargando Wine: $pct %" else it.take(80)
+            }
+            Desktop.progress = null
+            if (c != 0) AppLog.add(">> No se pudo instalar Wine (código $c): se reintentará en el próximo arranque")
+        } else if (!Rapido.wine && hayWine) {
+            set(Phase.Installing, "Quitando Wine…")
+            copyAsset("wine-setup.sh", root)
+            val c = proot.shell(root, "bash /root/wine-setup.sh quitar") { AppLog.add(it); Desktop.detail = it.take(80) }
+            if (c != 0) AppLog.add(">> No se pudo quitar Wine (código $c): se reintentará en el próximo arranque")
+        }
         // Modo rápido (XFCE sin PRoot, con el traductor): no necesita preparar nada
         var rapido = Rapido.activado && Rapido.aplica(flavor)
         set(Phase.Starting, "Arrancando ${flavor.title}…")
