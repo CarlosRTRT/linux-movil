@@ -1,0 +1,26 @@
+/* Prueba del traductor: máscara de señales, argumentos contiguos y ejecutar páginas modificadas de un archivo.
+ * Dentro de Ubuntu en modo rápido: gcc -o prueba prueba-traductor.c && ./prueba uno dos tres */
+#include <assert.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <limits.h>
+static volatile int llego; static void h(int s) { (void)s; llego++; }
+int main(int argc, char **argv, char **envp) {
+    sigset_t b, v, p; signal(SIGUSR1, h); sigemptyset(&b); sigaddset(&b, SIGUSR1);
+    assert(!sigprocmask(SIG_BLOCK, &b, &v)); assert(!sigismember(&v, SIGUSR1) && !sigismember(&v, SIGSYS));
+    raise(SIGUSR1); assert(!llego); assert(!sigpending(&p) && sigismember(&p, SIGUSR1));
+    assert(!sigprocmask(SIG_SETMASK, &v, 0)); assert(llego == 1);
+    for (int i = 1; i < argc; i++) assert(argv[i] == argv[i - 1] + strlen(argv[i - 1]) + 1);
+    assert(envp[0] == argv[argc - 1] + strlen(argv[argc - 1]) + 1);
+    char r[PATH_MAX]; assert(realpath("/proc/self/exe", r) && strstr(r, strrchr(argv[0], '/') + 1));
+    int f = open("prueba.tmp", O_RDWR | O_CREAT | O_TRUNC, 0600); assert(!ftruncate(f, 1 << 20));
+    unsigned *c = mmap(0, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE, f, 0); assert(c != MAP_FAILED);
+    c[0] = 0x528000e0; c[1] = 0xd65f03c0; /* mov w0, #7; ret */
+    assert(!mprotect(c, 1 << 20, PROT_READ | PROT_EXEC)); __builtin___clear_cache((char *)c, (char *)(c + 2));
+    assert(((int (*)(void))c)() == 7); unlink("prueba.tmp"); puts("traductor: bien"); return 0;
+}

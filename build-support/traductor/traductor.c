@@ -420,10 +420,15 @@ static void manejador(int sig, struct sinfo *si, struct uctx *uc) {
      * clone y reinicia los manejadores con sigaction, que sí interceptamos. */
     case SYS_clone3: res = -38; break;
     /* que el programa no bloquee SIGSYS (el kernel lo mataría en la siguiente trampa) ni lo reemplace */
-    case SYS_rt_sigprocmask:
-        if (b && a != 1 /* SIG_UNBLOCK */) { u64 m = *(const u64 *)b & ~BIT_SIGSYS; res = sc(n, a, (i64)&m, c, d, 0, 0); }
-        else res = sc(n, a, b, c, d, 0, 0);
-        break;
+    /* Se cambia la máscara guardada, que es la que el kernel repone al volver: la llamada, hecha desde aquí, se
+     * perdía (y la máscara anterior salía con SIGSYS bloqueada). */
+    case SYS_rt_sigprocmask: {
+        u64 antes = uc->mask & ~BIT_SIGSYS, m = b ? *(const u64 *)b : 0;
+        if (d != 8 || (b && (u64)a > 2)) { res = -22; break; } /* EINVAL */
+        if (b) uc->mask = (a == 0 ? antes | m : a == 1 ? antes & ~m : m) & ~BIT_SIGSYS;
+        if (c) *(u64 *)c = antes;
+        res = 0; break;
+    }
     case SYS_rt_sigaction:
         if (a == SIGSYS) { if (c) memset((void *)c, 0, sizeof(struct ksa)); res = 0; break; }
         if (b) { struct ksa k = *(const struct ksa *)b; k.mask &= ~BIT_SIGSYS; res = sc(n, a, (i64)&k, c, d, 0, 0); }
