@@ -55,6 +55,10 @@ static i64 sc(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 #define S6(n, a, b, c, d, e, f) sc(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), (i64)(e), (i64)(f))
 
 /* ---------- utilidades sin libc ---------- */
+#define PAGINA 4096ul
+#define BAJA(x) ((x) & ~(PAGINA - 1))
+#define SUBE(x) (((x) + PAGINA - 1) & ~(PAGINA - 1))
+static int error_mmap(i64 r) { return r < 0 && r > -4096; }
 void *memcpy(void *d, const void *s, u64 n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
 void *memset(void *d, int c, u64 n) { u8 *a = d; while (n--) *a++ = (u8)c; return d; }
 static u64 slen(const char *s) { u64 n = 0; while (s[n]) n++; return n; }
@@ -358,14 +362,20 @@ NI static i64 socket_unix(i64 n, i64 a, i64 b, i64 c) { /* bind/connect con ruta
     }
     return S3(n, a, b, c);
 }
-/* ¿p es /proc/self/exe o /proc/<nuestro pid>/exe? El de verdad es este binario, no el programa. */
-static int es_mi_exe(const char *p) {
-    if (!p || !prefijo(p, "/proc/")) return 0;
-    if (igual(p, "/proc/self/exe") || igual(p, "/proc/thread-self/exe")) return 1;
-    i64 pid = S0(172 /* getpid */); char n[32]; int k = 0; char d[20]; int m = 0;
-    do { d[m++] = (char)('0' + pid % 10); pid /= 10; } while (pid);
-    memcpy(n, "/proc/", 6); k = 6; while (m) n[k++] = d[--m]; memcpy(n + k, "/exe", 5);
-    return igual(p, n);
+/* mprotect con PROT_EXEC. SELinux no deja a las apps ejecutar páginas de un archivo ya modificadas en memoria
+ * (execmod), que es lo que hace Wine al reubicar un .exe o .dll; la memoria anónima sí (la usan los JIT). Si lo niega,
+ * se cambian por una copia anónima. ponytail: copia el rango entero; por páginas si la memoria llega a apretar. */
+NI static i64 hazejecutable(i64 a, i64 n, i64 prot) {
+    i64 r = S3(SYS_mprotect, a, n, prot);
+    if (r != -13 /* EACCES */ || S3(SYS_mprotect, a, n, 1)) return r;
+    /* RWX desde el principio: con RW el kernel la une a la pila si queda al lado, y negaría «execstack» */
+    u64 l = SUBE((u64)n); i64 m = S6(SYS_mmap, 0, l, 7, 0x22, -1, 0);
+    if (error_mmap(m)) return r;
+    for (u64 i = 0; i < l / 8; i++) ((u64 *)m)[i] = ((const u64 *)a)[i];
+    i64 q = S3(SYS_mprotect, m, l, prot);
+    if (!q) q = S5(216 /* mremap */, m, l, l, 3 /* MAYMOVE|FIXED */, a);
+    if (q < 0 && q > -4096) { S2(SYS_munmap, m, l); return r; }
+    return 0;
 }
 NI static i64 ejecuta(i64 a, i64 b, i64 c) { /* si no existe o no es ejecutable, el error al programa (execvp prueba el resto del PATH) */
     char t[RUTA]; const char *prog = (const char *)a;
@@ -430,6 +440,7 @@ static void manejador(int sig, struct sinfo *si, struct uctx *uc) {
     case SYS_setfsuid: case SYS_setfsgid: case SYS_setgroups:
         res = credencial(n, a, b, c); break;
     case SYS_accept: res = S4(SYS_accept4, a, b, c, 0); break;
+    case SYS_mprotect: res = hazejecutable(a, b, c); break;
     default: res = -38; break;
     }
     r[0] = (u64)res;
@@ -452,7 +463,7 @@ static const u16 atrapar[] = {
 };
 static void instala_filtro(void) {
     enum { N = sizeof atrapar / sizeof *atrapar };
-    struct sock_filter f[N + 8]; u32 i = 0;
+    struct sock_filter f[N + 12]; u32 i = 0;
     /* Desde este binario (0x66_0000_0000 + menos de 1 MB): permitir. Solo ese MB, no los 4 GB de 0x66_xxxx_xxxx:
      * Firefox reserva regiones enormes y algo suyo caía ahí, sus llamadas pasaban sin atrapar (y bloqueaba SIGSYS). */
     f[i++] = (struct sock_filter)LDW(12);         /* instruction_pointer, mitad alta (offset 8 + 4) */
@@ -461,6 +472,11 @@ static void instala_filtro(void) {
     f[i++] = (struct sock_filter){ 0x35, 1, 0, 0x100000 }; /* BPF_JGE: fuera del primer MB -> a las reglas */
     f[i++] = (struct sock_filter)RET(RET_ALLOW);
     f[i++] = (struct sock_filter)LDW(0);          /* nr */
+    f[i++] = (struct sock_filter)JEQ(SYS_mprotect, 0, 4); /* solo si pide PROT_EXEC (3.er argumento) */
+    f[i++] = (struct sock_filter)LDW(32);
+    f[i++] = (struct sock_filter){ 0x45, 1, 0, 4 };        /* BPF_JSET */
+    f[i++] = (struct sock_filter)RET(RET_ALLOW);
+    f[i++] = (struct sock_filter)RET(RET_TRAP);
     for (u32 j = 0; j < N; j++) f[i++] = (struct sock_filter)JEQ(atrapar[j], (u8)(N - j), 0);
     f[i++] = (struct sock_filter)RET(RET_ALLOW);
     f[i++] = (struct sock_filter)RET(RET_TRAP);
@@ -475,10 +491,6 @@ struct phdr { u32 type, flags; u64 offset, vaddr, paddr, filesz, memsz, align; }
 #define PT_LOAD 1
 #define PT_INTERP 3
 #define PT_PHDR 6
-#define PAGINA 4096ul
-#define BAJA(x) ((x) & ~(PAGINA - 1))
-#define SUBE(x) (((x) + PAGINA - 1) & ~(PAGINA - 1))
-static int error_mmap(i64 r) { return r < 0 && r > -4096; }
 
 /* Abrir una ruta de Ubuntu para leer (el programa, su ld.so, un script), resolviendo enlaces absolutos si hace falta. */
 static i64 abre(const char *ruta, char *t) {
