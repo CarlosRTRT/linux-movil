@@ -24,6 +24,11 @@ object Rapido {
     @Volatile var wayland = false
     fun aplicaWayland(f: Flavor) = activado && f == Flavor.Gnome
 
+    /** Programas de Windows con Wine (experimental; preferencia del usuario): wine-setup.sh. Solo Ubuntu (los paquetes
+     * son de su versión) en modo rápido con GPU (DXVK necesita Vulkan). */
+    @Volatile var wine = false
+    fun aplicaWine(f: Flavor) = activado && f.distro == Distro.Ubuntu && Gpu.usar()
+
     /** Ubuntu XFCE, Ubuntu GNOME y Kali. */
     fun aplica(f: Flavor) = f == Flavor.Xfce || f == Flavor.Gnome || f == Flavor.Kali
 
