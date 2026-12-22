@@ -725,10 +725,13 @@ __attribute__((used)) void principal(u64 *sp) {
     char **ptrs = (char **)S6(SYS_mmap, 0, (tot + ne + 2) * sizeof(char *), 3, 0x22, -1, 0);
     if (error_mmap((i64)ptrs)) muere("sin memoria");
 #define PON(s) ({ u64 _l = slen(s) + 1; tope -= _l; memcpy(tope, (s), _l); tope; })
-    for (i64 i = 0; i < nextra; i++) ptrs[i] = PON(extra[i]);
-    for (i64 i = 0; i < nresto; i++) ptrs[nextra + i] = PON(resto[i]);
-    for (u64 i = 0; i < ne; i++) ptrs[tot + i] = PON(envp[i]);
-    char *execfn = PON(exe), *plat = PON("aarch64");
+    /* como el kernel: argumentos y entorno seguidos y en orden ascendente. wine-preloader (y quien reescribe su
+     * título en argv) lo da por hecho; se ponen de atrás hacia delante porque la pila crece hacia abajo. */
+    char *execfn = PON(exe);
+    for (u64 i = ne; i--;) ptrs[tot + i] = PON(envp[i]);
+    for (i64 i = nresto; i--;) ptrs[nextra + i] = PON(resto[i]);
+    for (i64 i = nextra; i--;) ptrs[i] = PON(extra[i]);
+    char *plat = PON("aarch64");
     tope -= 16; u8 *rnd = (u8 *)tope; S3(SYS_getrandom, rnd, 16, 0);
     u64 *s = (u64 *)((u64)tope & ~15ul);
     u64 nwords = 1 + (u64)tot + 1 + ne + 1 + 2 * 22;
