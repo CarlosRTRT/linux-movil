@@ -164,6 +164,8 @@ Después, un `.exe` o `.msi` se abre con doble toque en Archivos, o con `wine pr
 
 En el S23 Ultra, Unigine Valley (Direct3D 11) va a 27–40 FPS. Sin probar: Direct3D 12, mandos y juegos comerciales.
 
+**Fallo conocido (también sin Wine):** en GNOME, mientras un programa 3D dibuja en ventana sin límite de FPS, a ratos el fondo, el dock y la barra salen negros; al cerrarlo vuelven. Ocurre cuando la GPU trabaja a la vez para Android: en algunos núcleos de la GPU el shader de GNOME no entrega su resultado. La causa sigue sin encontrarse.
+
 ### La GPU
 
 - **Mesa para contenedores Android** ([lfdevs/mesa-for-android-container](https://github.com/lfdevs/mesa-for-android-container)): `freedreno` (OpenGL nativo sobre KGSL) y `Turnip` (Vulkan). Una compilación para Ubuntu 24.04 y otra para Debian testing (la base de Kali). Se descarga al instalar, se verifica su SHA-256 y se **retiene** (`apt-mark hold`) para que una actualización del sistema no la pise.
