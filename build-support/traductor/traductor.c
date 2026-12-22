@@ -320,9 +320,18 @@ NI static i64 enlace(i64 a, i64 b, i64 c) { /* symlinkat: el destino es texto de
     }
     return r;
 }
+/* ¿p es /proc/self/exe o /proc/<nuestro pid>/exe? El de verdad es este binario, no el programa. */
+static int es_mi_exe(const char *p) {
+    if (!p || !prefijo(p, "/proc/")) return 0;
+    if (igual(p, "/proc/self/exe") || igual(p, "/proc/thread-self/exe")) return 1;
+    i64 pid = S0(172 /* getpid */); char n[32]; int k = 0; char d[20]; int m = 0;
+    do { d[m++] = (char)('0' + pid % 10); pid /= 10; } while (pid);
+    memcpy(n, "/proc/", 6); k = 6; while (m) n[k++] = d[--m]; memcpy(n + k, "/exe", 5);
+    return igual(p, n);
+}
 NI static i64 leeenlace(i64 a, i64 b, i64 c, i64 d) {
     const char *p = (const char *)b;
-    if (p && (igual(p, "/proc/self/exe") || igual(p, "/proc/thread-self/exe"))) {
+    if (p && es_mi_exe(p)) { /* también /proc/<pid>/exe: lo que lee realpath("/proc/self/exe") (Wine) */
         u64 l = slen(exe); if (l > (u64)d) l = (u64)d; memcpy((void *)c, exe, l); return (i64)l;
     }
     char t[RUTA], o[RUTA];
