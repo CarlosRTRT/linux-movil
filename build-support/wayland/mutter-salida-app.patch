@@ -1,0 +1,365 @@
+--- a/src/backends/native/meta-renderer-native.c
++++ b/src/backends/native/meta-renderer-native.c
+@@ -37,14 +37,17 @@
+ 
+ #include "config.h"
+ 
++#include <GLES3/gl3.h>
+ #include <drm_fourcc.h>
+ #include <errno.h>
+ #include <gbm.h>
+ #include <gio/gio.h>
+ #include <glib-object.h>
++#include <glib-unix.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/socket.h>
++#include <sys/stat.h>
+ #include <sys/un.h>
+ #include <unistd.h>
+ 
+@@ -995,6 +998,280 @@
+   return fd;
+ }
+ 
++/*
++ * Ubuntu Móvil, salida directa: el monitor virtual dibuja en los búferes que muestra la app (AHardwareBuffer), sin
++ * ScreenCast, PipeWire ni copia. clutter no deja cambiar el framebuffer de una vista, así que se conserva el suyo y a
++ * su FBO se le cambia la textura de color en cada cuadro. Cada búfer lleva su edad, como los de una pantalla de verdad,
++ * y mutter repinta solo lo que cambió desde que se usó. La app se conecta a /tmp/vista.sock y habla el protocolo de
++ * build-support/wayland/vista.h. Sin app conectada, o si tiene todos los búferes, se pinta en la textura propia (la 0).
++ * ponytail: un solo monitor virtual; dos vistas se pelearían por el mismo juego de búferes.
++ */
++#define SALIDA_BUFERES 5 /* la propia + 4: la app retiene hasta 3 */
++
++typedef struct
++{
++  CoglTexture *tex;
++  uint64_t inodo;
++  int64_t pintado; /* número del último cuadro pintado en él; 0 = nunca */
++  uint32_t id;
++  gboolean en_la_app;
++} BuferSalida;
++
++static struct
++{
++  MetaBackend *backend;
++  int escucha, cliente;
++  guint fuente;
++  CoglFramebuffer *vista;
++  GLuint fbo;
++  BuferSalida b[SALIDA_BUFERES];
++  int actual;
++  int64_t cuadro;
++  uint32_t ultimo_id;
++  gboolean pedidos, falta;
++  void (* glGetIntegerv) (GLenum, GLint *);
++  void (* glBindFramebuffer) (GLenum, GLuint);
++  void (* glFramebufferTexture2D) (GLenum, GLenum, GLenum, GLuint, GLint);
++} salida = { .escucha = -1, .cliente = -1, .cuadro = 1 };
++
++static void
++salida_repinta (void)
++{
++  clutter_actor_queue_redraw (CLUTTER_ACTOR (meta_backend_get_stage (salida.backend)));
++}
++
++static void
++salida_suelta_buferes (void)
++{
++  int i;
++
++  for (i = 1; i < SALIDA_BUFERES; i++)
++    {
++      g_clear_object (&salida.b[i].tex);
++      memset (&salida.b[i], 0, sizeof salida.b[i]);
++    }
++  salida.pedidos = FALSE;
++}
++
++static gboolean
++salida_lee_app (int          fd,
++                GIOCondition condicion,
++                gpointer     datos)
++{
++  struct { uint32_t tipo, a; float x, y; } e;
++  int i;
++
++  if (recv (fd, &e, sizeof e, MSG_DONTWAIT) != sizeof e)
++    {
++      g_message ("Ubuntu Móvil: la app se desconectó de la salida directa");
++      close (fd);
++      salida.cliente = -1;
++      salida.fuente = 0;
++      salida_suelta_buferes ();
++      return G_SOURCE_REMOVE;
++    }
++  if (e.tipo == 1 /* VISTA_LISTO */)
++    {
++      for (i = 1; i < SALIDA_BUFERES; i++)
++        if (salida.b[i].id == e.a)
++          salida.b[i].en_la_app = FALSE;
++      if (salida.falta)
++        {
++          salida.falta = FALSE;
++          salida_repinta ();
++        }
++    }
++  return G_SOURCE_CONTINUE;
++}
++
++static gboolean
++salida_conexion (int          fd,
++                 GIOCondition condicion,
++                 gpointer     datos)
++{
++  int c = accept4 (fd, NULL, NULL, SOCK_CLOEXEC);
++
++  if (c < 0)
++    return G_SOURCE_CONTINUE;
++  if (salida.cliente >= 0) /* la app volvió a abrir: vale la conexión nueva */
++    {
++      g_source_remove (salida.fuente);
++      close (salida.cliente);
++    }
++  salida_suelta_buferes ();
++  salida.cliente = c;
++  salida.fuente = g_unix_fd_add (c, G_IO_IN | G_IO_HUP | G_IO_ERR, salida_lee_app, NULL);
++  salida_repinta ();
++  return G_SOURCE_CONTINUE;
++}
++
++static gboolean
++salida_abre (MetaBackend *backend)
++{
++  static int estado; /* 0 sin probar, 1 abierta, -1 apagada */
++  struct sockaddr_un dir = { .sun_family = AF_UNIX };
++  MetaEgl *egl = meta_backend_get_egl (backend);
++
++  if (estado)
++    return estado > 0;
++  estado = -1;
++  if (!g_getenv ("UBUNTU_MOVIL_SALIDA") || !g_getenv ("UBUNTU_MOVIL_BUFERES"))
++    return FALSE;
++
++  salida.backend = backend;
++  salida.glGetIntegerv = meta_egl_get_proc_address (egl, "glGetIntegerv", NULL);
++  salida.glBindFramebuffer = meta_egl_get_proc_address (egl, "glBindFramebuffer", NULL);
++  salida.glFramebufferTexture2D = meta_egl_get_proc_address (egl, "glFramebufferTexture2D", NULL);
++  g_strlcpy (dir.sun_path, "/tmp/vista.sock", sizeof dir.sun_path);
++  unlink (dir.sun_path);
++  salida.escucha = socket (AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
++  if (!salida.glGetIntegerv || !salida.glBindFramebuffer || !salida.glFramebufferTexture2D ||
++      salida.escucha < 0 || bind (salida.escucha, (struct sockaddr *) &dir, sizeof dir) != 0 ||
++      listen (salida.escucha, 2) != 0)
++    {
++      g_warning ("Ubuntu Móvil: no se pudo abrir la salida directa en %s", dir.sun_path);
++      return FALSE;
++    }
++  g_unix_fd_add (salida.escucha, G_IO_IN, salida_conexion, NULL);
++  estado = 1;
++  return TRUE;
++}
++
++/* La vista cambia al arrancar y cuando se reconfigura el monitor (por ejemplo, la escala): nada de lo pintado vale. */
++static void
++salida_toma_vista (CoglFramebuffer *fb)
++{
++  GLint fbo = 0;
++  int i;
++
++  if (salida.vista)
++    g_object_remove_weak_pointer (G_OBJECT (salida.vista), (gpointer *) &salida.vista);
++  salida.vista = fb;
++  g_object_add_weak_pointer (G_OBJECT (fb), (gpointer *) &salida.vista);
++
++  /* cogl no da el número de su FBO; borrar lo deja enlazado */
++  cogl_framebuffer_clear4f (fb, COGL_BUFFER_BIT_COLOR, 0, 0, 0, 1);
++  cogl_framebuffer_flush (fb);
++  salida.glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
++  salida.fbo = fbo;
++
++  if (salida.b[1].tex &&
++      (cogl_texture_get_width (salida.b[1].tex) != cogl_framebuffer_get_width (fb) ||
++       cogl_texture_get_height (salida.b[1].tex) != cogl_framebuffer_get_height (fb)))
++    salida_suelta_buferes ();
++  g_set_object (&salida.b[0].tex, cogl_offscreen_get_texture (COGL_OFFSCREEN (fb)));
++  for (i = 0; i < SALIDA_BUFERES; i++)
++    salida.b[i].pintado = 0;
++}
++
++static void
++salida_pide_buferes (MetaRendererNative *renderer_native)
++{
++  int ancho = cogl_framebuffer_get_width (salida.vista);
++  int alto = cogl_framebuffer_get_height (salida.vista);
++  /* Comprimidos (UBWC), como los que usa la Adreno por dentro; si la app o el Mesa instalado no pueden, lineales */
++  static const struct { uint32_t formato; uint64_t modificador; } tipos[] = {
++    { DRM_FORMAT_ABGR8888, DRM_FORMAT_MOD_QCOM_COMPRESSED },
++    { DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR },
++  };
++  int i, t = g_getenv ("UBUNTU_MOVIL_LINEAL") ? 1 : 0;
++
++  salida.pedidos = TRUE;
++  for (i = 1; i < SALIDA_BUFERES; i++)
++    {
++      CoglFramebuffer *fb = NULL;
++
++      for (; t < G_N_ELEMENTS (tipos); t++)
++        {
++          g_autoptr (GError) error = NULL;
++          uint64_t modificador = tipos[t].modificador;
++          uint32_t paso = 0;
++          struct stat st;
++          int fd = pide_bufer_a_la_app (ancho, alto, tipos[t].formato, &paso);
++
++          if (fd >= 0 && fstat (fd, &st) == 0)
++            fb = meta_renderer_native_create_dma_buf_framebuffer (renderer_native, fd, ancho, alto, paso, 0,
++                                                                  &modificador, tipos[t].formato, &error);
++          if (fd >= 0)
++            close (fd);
++          if (fb)
++            {
++              salida.b[i].inodo = st.st_ino;
++              break;
++            }
++          g_warning ("Ubuntu Móvil: sin búfer %s: %s", t ? "lineal" : "comprimido",
++                     error ? error->message : "la app no lo dio");
++        }
++      if (!fb)
++        return;
++      salida.b[i].tex = g_object_ref (cogl_offscreen_get_texture (COGL_OFFSCREEN (fb)));
++      salida.b[i].id = ++salida.ultimo_id;
++      g_object_unref (fb);
++    }
++  g_message ("Ubuntu Móvil: salida directa, %d búferes %s de %dx%d", SALIDA_BUFERES - 1,
++             t ? "lineales" : "comprimidos", ancho, alto);
++}
++
++/* Antes de pintar la vista: elige el búfer del cuadro y dice su edad (0 = hay que pintarlo entero). FALSE = la salida
++ * directa está apagada y todo sigue como en mutter. */
++gboolean
++meta_ubuntu_movil_salida_prepara (MetaBackend     *backend,
++                                  CoglFramebuffer *fb,
++                                  int             *edad)
++{
++  BuferSalida *b;
++  GLint antes = 0;
++  GLuint tex = 0;
++  GLenum destino = 0;
++  int i;
++
++  if (!COGL_IS_OFFSCREEN (fb) || !salida_abre (backend))
++    return FALSE;
++  if (fb != salida.vista)
++    salida_toma_vista (fb);
++  if (salida.cliente >= 0 && !salida.pedidos)
++    salida_pide_buferes (META_RENDERER_NATIVE (meta_backend_get_renderer (backend)));
++
++  salida.actual = 0;
++  for (i = 1; i < SALIDA_BUFERES; i++) /* de los libres, el más reciente: es al que menos le falta */
++    if (salida.b[i].tex && !salida.b[i].en_la_app &&
++        (!salida.actual || salida.b[i].pintado > salida.b[salida.actual].pintado))
++      salida.actual = i;
++  salida.falta = !salida.actual && salida.b[1].tex;
++  b = &salida.b[salida.actual];
++
++  cogl_framebuffer_flush (fb);
++  cogl_texture_get_gl_texture (b->tex, &tex, &destino);
++  salida.glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &antes);
++  salida.glBindFramebuffer (GL_DRAW_FRAMEBUFFER, salida.fbo);
++  salida.glFramebufferTexture2D (GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, destino, tex, 0);
++  salida.glBindFramebuffer (GL_DRAW_FRAMEBUFFER, antes);
++
++  *edad = b->pintado ? (int) MIN (salida.cuadro - b->pintado, G_MAXINT) : 0;
++  return TRUE;
++}
++
++/* Cuadro pintado: se espera a la GPU (KGSL no tiene sincronización implícita) y se le pasa a la app. */
++void
++meta_ubuntu_movil_salida_presenta (CoglFramebuffer *fb)
++{
++  BuferSalida *b = &salida.b[salida.actual];
++  struct { uint32_t id, ancho, alto, paso, desde, tam_mapa, con_fd, formato; uint64_t inodo; } c = { 0 };
++
++  if (!salida.vista || fb != salida.vista)
++    return;
++  b->pintado = salida.cuadro++;
++  if (!salida.actual || salida.cliente < 0)
++    return;
++  cogl_framebuffer_finish (fb);
++  c.id = b->id;
++  c.ancho = cogl_framebuffer_get_width (fb);
++  c.alto = cogl_framebuffer_get_height (fb);
++  c.inodo = b->inodo;
++  if (send (salida.cliente, &c, sizeof c, MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof c)
++    b->en_la_app = TRUE;
++}
++
+ static CoglDmaBufHandle *
+ crea_dma_buf_de_la_app (MetaRendererNative *renderer_native,
+                         CoglPixelFormat     format,
+--- a/src/backends/meta-stage-impl.c
++++ b/src/backends/meta-stage-impl.c
+@@ -259,6 +259,10 @@
+   cogl_onscreen_queue_damage_region (onscreen, damage, n_rects);
+ }
+ 
++/* Ubuntu Móvil, salida directa: meta-renderer-native.c */
++gboolean meta_ubuntu_movil_salida_prepara (MetaBackend *backend, CoglFramebuffer *fb, int *edad);
++void meta_ubuntu_movil_salida_presenta (CoglFramebuffer *fb);
++
+ static void
+ swap_framebuffer (ClutterStageWindow *stage_window,
+                   ClutterStageView   *stage_view,
+@@ -338,6 +342,7 @@
+       meta_topic (META_DEBUG_BACKEND,
+                   "fake offscreen swap (framebuffer: %p)",
+                   framebuffer);
++      meta_ubuntu_movil_salida_presenta (framebuffer);
+       meta_stage_view_perform_fake_swap (view, priv->global_frame_counter);
+       priv->global_frame_counter++;
+     }
+@@ -480,7 +485,7 @@
+     return FALSE;
+ 
+   if (COGL_IS_OFFSCREEN (framebuffer))
+-    return TRUE;
++    return !has_buffer_age || buffer_has_valid_damage_history;
+ 
+   if (has_buffer_age && !buffer_has_valid_damage_history)
+     {
+@@ -515,6 +520,7 @@
+   gboolean use_clipped_redraw;
+   gboolean buffer_has_valid_damage_history = FALSE;
+   gboolean has_buffer_age;
++  gboolean salida_directa;
+   gboolean swap_with_damage;
+   g_autoptr (MtkRegion) redraw_clip = NULL;
+   g_autoptr (MtkRegion) queued_redraw_clip = NULL;
+@@ -534,9 +540,13 @@
+   fb_width = cogl_framebuffer_get_width (fb);
+   fb_height = cogl_framebuffer_get_height (fb);
+ 
++  salida_directa =
++    meta_ubuntu_movil_salida_prepara (meta_stage_impl_get_backend (stage_impl),
++                                      onscreen, &buffer_age);
+   has_buffer_age =
+-    COGL_IS_ONSCREEN (onscreen) &&
+-    cogl_clutter_winsys_has_feature (COGL_WINSYS_FEATURE_BUFFER_AGE);
++    salida_directa ||
++    (COGL_IS_ONSCREEN (onscreen) &&
++     cogl_clutter_winsys_has_feature (COGL_WINSYS_FEATURE_BUFFER_AGE));
+ 
+   redraw_clip = clutter_stage_view_take_accumulated_redraw_clip (stage_view);
+ 
+@@ -550,7 +560,8 @@
+ 
+   if (has_buffer_age)
+     {
+-      buffer_age = cogl_onscreen_get_buffer_age (COGL_ONSCREEN (onscreen));
++      if (!salida_directa)
++        buffer_age = cogl_onscreen_get_buffer_age (COGL_ONSCREEN (onscreen));
+       buffer_has_valid_damage_history =
+         clutter_damage_history_is_age_valid (damage_history,
+                                              buffer_age);

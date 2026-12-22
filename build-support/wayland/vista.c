@@ -81,39 +81,52 @@ static AHardwareBuffer *busca_ahb(uint64_t inodo) {
 }
 
 /* El dma-buf de un AHardwareBuffer: la NDK no lo da directo, pero serializa su handle por un socket y el primer fd
- * es el dma-buf (lineal si el búfer admite CPU). Mismo truco que el parche 0002 de termux-x11. */
-static int dma_buf_de(AHardwareBuffer *b) {
+ * es el dma-buf (lineal si el búfer admite CPU). Mismo truco que el parche 0002 de termux-x11.
+ * comprimido: las banderas de gralloc de Qualcomm, justo después de su marca «gmsm», dicen si quedó en UBWC. */
+static int dma_buf_de(AHardwareBuffer *b, int *comprimido) {
     int sp[2], fd = -1;
-    char datos[1024], ctl[CMSG_SPACE(sizeof(int) * 16)];
+    ssize_t n;
+    uint32_t datos[256];
+    char ctl[CMSG_SPACE(sizeof(int) * 16)];
     struct iovec io = { datos, sizeof datos };
     struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl };
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp)) return -1;
-    if (AHardwareBuffer_sendHandleToUnixSocket(b, sp[0]) == 0 && recvmsg(sp[1], &m, MSG_CMSG_CLOEXEC) > 0)
+    *comprimido = 0;
+    if (AHardwareBuffer_sendHandleToUnixSocket(b, sp[0]) == 0 && (n = recvmsg(sp[1], &m, MSG_CMSG_CLOEXEC)) > 0) {
+        for (ssize_t i = 0; i + 1 < n / 4; i++)
+            if (datos[i] == 0x676d736d) { *comprimido = (datos[i + 1] & 0x08000000) != 0; break; }
         for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
             if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
                 for (size_t i = 0; i < (c->cmsg_len - CMSG_LEN(0)) / sizeof(int); i++) {
                     int f = ((int *)CMSG_DATA(c))[i];
                     if (fd < 0) fd = f; else close(f);
                 }
+    }
     close(sp[0]); close(sp[1]);
     return fd;
 }
 
-/* Un pedido de mutter: reservar, guardar por inodo y responder con el paso y el dma-buf. */
+/* Un pedido de mutter: reservar, guardar por inodo y responder con el paso y el dma-buf. En ABGR8888 se piden
+ * comprimidos (UBWC, para dibujar directo en ellos: mutter-salida-app.patch): gralloc solo los da sin acceso de CPU, en
+ * RGBA y con el bit propio de Qualcomm (VENDOR_0 = PRIVATE_ALLOC_UBWC). Si no salió comprimido, error. */
 static void atiende_pedido(int c) {
     struct vista_pedido p;
     struct vista_respuesta r = { 0, -1 };
-    int fd = -1;
+    int fd = -1, comprimido;
     if (recv(c, &p, sizeof p, 0) != sizeof p) return;
+    int ubwc = p.formato_drm == VISTA_DRM_COMPRIMIDO;
     AHardwareBuffer_Desc d = {
-        .width = p.ancho, .height = p.alto, .layers = 1, .format = HAL_BGRA_8888, /* XRGB8888/ARGB8888 de DRM */
+        .width = p.ancho, .height = p.alto, .layers = 1,
+        .format = ubwc ? AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM : HAL_BGRA_8888, /* XRGB8888/ARGB8888 de DRM */
         /* CPU_READ_RARELY obliga a que sea lineal; COMPOSER_OVERLAY deja que el HWC lo muestre sin componer */
         .usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
-                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY,
+                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY |
+                 (ubwc ? AHARDWAREBUFFER_USAGE_VENDOR_0 : AHARDWAREBUFFER_USAGE_CPU_READ_RARELY),
     };
     AHardwareBuffer *b = NULL;
     struct stat st;
-    if (AHardwareBuffer_allocate(&d, &b) == 0 && (fd = dma_buf_de(b)) >= 0 && fstat(fd, &st) == 0) {
+    if (AHardwareBuffer_allocate(&d, &b) == 0 && (fd = dma_buf_de(b, &comprimido)) >= 0 &&
+        (!ubwc || comprimido) && fstat(fd, &st) == 0) {
         AHardwareBuffer_describe(b, &d);
         pthread_mutex_lock(&candado_ahb);
         int i = 0;
@@ -124,8 +137,8 @@ static void atiende_pedido(int c) {
         ahbs[i].inodo = st.st_ino; ahbs[i].b = b; b = NULL;
         pthread_mutex_unlock(&candado_ahb);
         r.paso = d.stride * 4; r.error = 0;
-        LOG("búfer para mutter %ux%u paso %u inodo %llu", p.ancho, p.alto, r.paso, (unsigned long long)st.st_ino);
-    } else LOG("no se pudo reservar un búfer de %ux%u", p.ancho, p.alto);
+        LOG("búfer para mutter %ux%u paso %u%s inodo %llu", p.ancho, p.alto, r.paso, ubwc ? " comprimido" : "", (unsigned long long)st.st_ino);
+    } else LOG("no se pudo reservar un búfer%s de %ux%u", ubwc ? " comprimido" : "", p.ancho, p.alto);
     if (b) AHardwareBuffer_release(b);
     char ctl[CMSG_SPACE(sizeof(int))] = {0};
     struct iovec io = { &r, sizeof r };

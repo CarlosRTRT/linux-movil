@@ -1,6 +1,6 @@
 /*
- * Protocolo entre puente (dentro de Ubuntu) y libvista.so (en la app), por un socket SOCK_SEQPACKET en
- * <rootfs>/tmp/vista.sock. Mensajes de tamaño fijo, en el orden de bytes del teléfono.
+ * Protocolo entre mutter con salida directa (mutter-salida-app.patch), o puente sin ella, y libvista.so (en la app), por
+ * un socket SOCK_SEQPACKET en <rootfs>/tmp/vista.sock. Mensajes de tamaño fijo, en el orden de bytes del teléfono.
  */
 #pragma once
 #include <stdint.h>
@@ -19,6 +19,7 @@ struct vista_cuadro { uint32_t id, ancho, alto, paso, desde, tam_mapa, con_fd, f
 enum { VISTA_BGRX = 0, VISTA_BGRA = 1 };
 
 /* app <- mutter (socket de búferes): pedido de un búfer; respuesta con el paso en bytes y el dma-buf (SCM_RIGHTS). */
+#define VISTA_DRM_COMPRIMIDO 0x34324241 /* DRM_FORMAT_ABGR8888: se pide comprimido (UBWC); los demás, lineales */
 struct vista_pedido { uint32_t ancho, alto, formato_drm; };
 struct vista_respuesta { uint32_t paso; int32_t error; };
 

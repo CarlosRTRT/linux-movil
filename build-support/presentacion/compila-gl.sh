@@ -3,6 +3,8 @@
 # partir del Mesa de lfdevs, y lo empaqueta en /root/gl-propio_arm64.tar.gz (lo que descarga gl-setup.sh).
 # Lleva nuestro parche (mesa-gl-servidor.patch): con MESA_DRI3_SERVER_PIXMAPS=1 dibuja en búferes que reserva el
 # servidor X (AHardwareBuffer en termux-x11), que Android muestra sin copiarlos y el servidor copia con la GPU.
+# También deja importar en KGSL un AHardwareBuffer comprimido (UBWC), que es donde dibuja mutter en la sesión Wayland
+# (build-support/wayland/mutter-salida-app.patch).
 # Es un "vendor" aparte de glvnd (propio): libGLX_propio, libEGL_propio y libgallium-<versión>-propio conviven con el
 # Mesa del sistema sin pisarlo, y cada programa elige uno con __GLX_VENDOR_LIBRARY_NAME=propio y
 # __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/ubuntu-movil/50_propio.json (lo hace gpu-select.so).

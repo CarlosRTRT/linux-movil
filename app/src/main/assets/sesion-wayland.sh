@@ -1,6 +1,7 @@
 # Ubuntu Móvil: GNOME en Wayland (experimental, modo rápido). Sin servidor X: gnome-shell dibuja un monitor virtual sin
 # pantalla y puente (build-support/wayland/puente.c) le pasa los cuadros a la app por PipeWire (WaylandActivity) y le
 # devuelve toques y teclas. La lanza sesion-rapida.sh dentro de dbus-run-session, con las variables que dejó start.sh.
+# Con salida directa (lo normal, mutter-salida-app.patch) ni puente ni PipeWire: mutter dibuja en los búferes de la app.
 # TAM: resolución del monitor virtual (la de la pantalla del teléfono, en horizontal).
 unset DISPLAY WAYLAND_DISPLAY
 # Electron (VS Code) usa X11 si no se le dice: sin servidor X no abriría
@@ -13,11 +14,12 @@ cd "$HOME"
 # Sin copias: un mutter parchado (build-support/wayland/compila-mutter.sh) pinta en búferes que reserva la app. Solo si
 # es el de la versión instalada; si no, cuadros en memfd, con copia.
 # COPIA=1 en /root/.sesion-env fuerza la copia (para comparar).
+# SALIDA=0 en /root/.sesion-env vuelve a la captura por PipeWire con puente (para comparar).
 # Con el reloj de Android (mutter-reloj-app.patch): UBUNTU_MOVIL_SIN_RELOJ=1 lo apaga, UBUNTU_MOVIL_MARGEN_US ajusta con
 # cuánta anticipación termina cada cuadro (2500 por defecto).
 M=/opt/mutter-propio
 # +N: revisión de nuestros parches (REVISION en compila-mutter.sh) (sin ella, quien ya tiene el de esta versión de Ubuntu no bajaría el nuevo)
-V=$(dpkg-query -W -f='${Version}' libmutter-14-0 2>/dev/null); [ -n "$V" ] && V="$V+3"
+V=$(dpkg-query -W -f='${Version}' libmutter-14-0 2>/dev/null); [ -n "$V" ] && V="$V+4"
 # Uno por versión de Ubuntu en los releases «mutter-propio» y «xwayland-propio» del repo: baja /opt/$1 para la versión
 # instalada $2 si falta (tras una actualización de Ubuntu, en cuanto se publique el suyo). Sin red o sin archivo para esa
 # versión, sigue sin él.
@@ -34,6 +36,7 @@ baja() {
 if [ "$COPIA" != 1 ] && [ -e $M/lib/libmutter-14.so.0 ] && [ "$(cat $M/VERSION 2>/dev/null)" = "$V" ]; then
   export UBUNTU_MOVIL_BUFERES=/tmp/vista-buf.sock
   MUTTER_LIB=$M/lib
+  [ "$SALIDA" != 0 ] && export UBUNTU_MOVIL_SALIDA=1
   echo ">> presentación sin copias"
 fi
 # Apps X11 con la Adreno: Xwayland parchado (build-support/wayland/compila-xwayland.sh) con glamor y DRI3 sobre
@@ -85,6 +88,7 @@ esac
 [ "$(gsettings get org.gnome.desktop.input-sources sources)" = "[('xkb', 'us')]" ] &&
   gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us+altgr-intl')]"
 LD_LIBRARY_PATH=$MUTTER_LIB gnome-shell --wayland --headless --virtual-monitor "${TAM:-1920x900}" >/tmp/session.log 2>&1 &
+GNOME=$!
 pipewire >/tmp/pipewire.log 2>&1 &
 sleep 1; wireplumber >/tmp/wireplumber.log 2>&1 &
 for i in $(seq 120); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
@@ -102,5 +106,7 @@ for i in $(seq 20); do X=$(pgrep -a Xwayland | head -1); [ -n "$X" ] && break; s
 WAYLAND_DISPLAY=wayland-0 dbus-update-activation-environment --all
 echo ">> GNOME en Wayland listo"
 echo READY
+# Salida directa: mutter ya espera a la app en /tmp/vista.sock
+[ -n "$UBUNTU_MOVIL_SALIDA" ] && { wait $GNOME; exit; }
 # puente espera a la app (WaylandActivity) y entonces inicia la sesión de escritorio remoto
 exec /root/puente >/tmp/puente.log 2>&1

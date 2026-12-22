@@ -13,7 +13,7 @@
  #ifdef HAVE_REMOTE_DESKTOP
  #include "backends/meta-dbus-session-watcher.h"
  #include "backends/meta-remote-access-controller-private.h"
-@@ -1229,6 +1235,154 @@
+@@ -1229,6 +1235,160 @@
    return TRUE;
  }
  
@@ -139,8 +139,14 @@
 +{
 +  int c = accept4 (fd, NULL, NULL, SOCK_CLOEXEC);
 +
-+  if (c >= 0)
-+    g_unix_fd_add (c, G_IO_IN | G_IO_HUP | G_IO_ERR, evento_de_la_app, datos);
++  if (c < 0)
++    return G_SOURCE_CONTINUE;
++  /* los tres desde ya: el asiento anuncia a las apps teclado y puntero antes del primer evento (es2gears se cae con un
++   * asiento solo táctil) */
++  dispositivo_de_la_app (datos, &app_teclado, CLUTTER_KEYBOARD_DEVICE);
++  dispositivo_de_la_app (datos, &app_puntero, CLUTTER_POINTER_DEVICE);
++  dispositivo_de_la_app (datos, &app_tactil, CLUTTER_TOUCHSCREEN_DEVICE);
++  g_unix_fd_add (c, G_IO_IN | G_IO_HUP | G_IO_ERR, evento_de_la_app, datos);
 +  return G_SOURCE_CONTINUE;
 +}
 +
@@ -168,7 +174,7 @@
  static void
  meta_backend_post_init (MetaBackend *backend)
  {
-@@ -1237,6 +1391,8 @@
+@@ -1237,6 +1397,8 @@
    META_BACKEND_GET_CLASS (backend)->post_init (backend);
  
    meta_settings_post_init (priv->settings);
