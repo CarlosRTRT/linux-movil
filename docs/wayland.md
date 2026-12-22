@@ -1,11 +1,11 @@
 # GNOME en Wayland (experimental)
 
 Interruptor «GNOME en Wayland» (Ubuntu GNOME con el modo rápido). Sin servidor X: `gnome-shell --wayland --headless`
-dibuja un monitor virtual con la resolución del teléfono; `puente` (build-support/wayland/puente.c) recibe sus cuadros
-por PipeWire (captura de pantalla de mutter) y se los pasa a la app, que los muestra en una SurfaceView
-(`WaylandActivity`, `libvista.so`). Toques, teclas y ratón van de la app directo a mutter. Con el mutter parchado
-(`build-support/wayland/compila-mutter.sh`; la sesión baja el de la versión instalada del release `mutter-propio`) mutter
-pinta directo en AHardwareBuffers de la app: sin copias. Las apps
+dibuja un monitor virtual con la resolución del teléfono directo en los AHardwareBuffer que la app muestra en una
+SurfaceView (`WaylandActivity`, `libvista.so`); toques, teclas y ratón van de la app directo a mutter (ver «Salida
+directa»). Eso lo hace el mutter parchado (`build-support/wayland/compila-mutter.sh`; la sesión baja el de la versión
+instalada del release `mutter-propio`). Sin él, `puente` (build-support/wayland/puente.c) recibe los cuadros por
+PipeWire (captura de pantalla de mutter) y se los pasa a la app, con copia. Las apps
 dibujan con la Adreno (Mesa del sistema, KGSL, `FD_KGSL_ENABLE_DMABUF=1` vía gpu-select.so). Lo lanza
 `DesktopService`, así que Android no congela la sesión al salir de la app.
 
@@ -112,6 +112,32 @@ app), así que `gpu-select.so` se la devuelve solo a gnome-shell; sus hijos (Xwa
 
 Las animaciones del escritorio salen más fluidas; la latencia casi no cambia (el primer cuadro tras el toque sigue
 costando ~9 ms de GPU). Forzar `gmem` o `nogmem` daba lo mismo: lo que cuenta es quitar `noubwc`.
+
+## Salida directa (mutter dibuja en los búferes de la app)
+
+`mutter-salida-app.patch`: la imagen ya no pasa por ScreenCast, PipeWire ni `puente` (que no arranca), y desaparece la
+copia de cada cuadro. mutter escucha en `/tmp/vista.sock`; cuando la app se conecta le pide 4 AHardwareBuffer, dibuja el
+escritorio en uno libre, espera a la GPU y manda su inodo. La app lo muestra y responde `VISTA_LISTO` cuando lo suelta.
+
+- clutter no deja cambiar el framebuffer de una vista (y solo se distribuye libmutter), así que se le cambia la textura
+  de color a su FBO en cada cuadro. Cada búfer lleva su edad y mutter repinta lo que cambió desde que se usó.
+- Los búferes son comprimidos (UBWC): en uno lineal se perdería más que lo que cuesta la copia. gralloc solo los da en
+  RGBA, sin uso de CPU y con el bit de Qualcomm `AHARDWAREBUFFER_USAGE_VENDOR_0`; Mesa se negaba a importarlos en KGSL
+  (`mesa-gl-servidor.patch`, desde gl-propio r3). Si la app o el Mesa instalado no pueden, usa lineales.
+- Sin app conectada, o con los 4 búferes en manos de la app, pinta en una textura propia y repinta al soltarse uno.
+- `/root/.sesion-env`: `export SALIDA=0` vuelve a PipeWire con `puente`; `export UBUNTU_MOVIL_LINEAL=1`, búferes lineales.
+- Límite: un solo monitor virtual.
+
+Medición: vista general abierta y cerrada 16 veces, S23 Ultra a 120 Hz, alternando los arranques (21 dic 2026):
+
+| | PipeWire (2 arranques) | salida directa (3 arranques) |
+|---|---|---|
+| Cuadros que salen en el refresco siguiente | 75–76 % | 81–84 % |
+| Cuadros mostrados | 641–646 | 679–685 |
+| CPU de la sesión (100 % = un núcleo) | 47–50 % | 54–55 % |
+| Toque → pantalla (un arranque, 19 toques) | 46,3 ms | 47,2 ms |
+
+`es2gears` en ventana: 120 cuadros/s sin repetidos. La latencia no cambia: mandan la GPU y las esperas a los relojes.
 
 ## Reloj de Android (mutter al ritmo de la pantalla)
 
