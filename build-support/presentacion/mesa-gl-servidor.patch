@@ -120,3 +120,29 @@ index 36c2106..105d6c7 100644
  endif
  
  libgallium_dri = shared_library(
+--- a/src/gallium/drivers/freedreno/freedreno_screen.c
++++ b/src/gallium/drivers/freedreno/freedreno_screen.c
+@@ -940,7 +940,9 @@
+ 
+    if (screen->kgsl_dmabuf &&
+        modifier != DRM_FORMAT_MOD_LINEAR &&
+-       modifier != DRM_FORMAT_MOD_INVALID)
++       modifier != DRM_FORMAT_MOD_INVALID &&
++       /* Ubuntu Móvil: UBWC de un AHardwareBuffer; se acepta aunque no se anuncie */
++       modifier != DRM_FORMAT_MOD_QCOM_COMPRESSED)
+       return false;
+ 
+    return is_format_supported(pscreen, format, modifier);
+--- a/src/gallium/drivers/freedreno/freedreno_resource.c
++++ b/src/gallium/drivers/freedreno/freedreno_resource.c
+@@ -1744,7 +1744,9 @@
+ 
+    if (screen->kgsl_dmabuf &&
+        handle->modifier != DRM_FORMAT_MOD_LINEAR &&
+-       handle->modifier != DRM_FORMAT_MOD_INVALID) {
++       handle->modifier != DRM_FORMAT_MOD_INVALID &&
++       /* Ubuntu Móvil: UBWC de un AHardwareBuffer; se acepta aunque no se anuncie */
++       handle->modifier != DRM_FORMAT_MOD_QCOM_COMPRESSED) {
+       if (FD_DBG(LAYOUT))
+          mesa_loge("kgsl cannot import non-linear modifier %" PRIx64,
+                    handle->modifier);
