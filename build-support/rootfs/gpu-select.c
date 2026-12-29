@@ -35,9 +35,66 @@ int access(const char *path, int mode);
 char *strstr(const char *haystack, const char *needle);
 void *dlsym(void *handle, const char *symbol);
 #define RTLD_NEXT ((void *)-1l)
+int open(const char *path, int flags, ...);
+int close(int fd);
+int ioctl(int fd, unsigned long request, ...);
+void *mmap(void *addr, unsigned long len, int prot, int flags, int fd, long off);
+int munmap(void *addr, unsigned long len);
+int usleep(unsigned us);
+int dprintf(int fd, const char *format, ...);
 
 #define SIN_EGL "/dev/null" // ningún proveedor EGL para libglvnd
 #define EGL_PROPIO "/usr/share/ubuntu-movil/50_propio.json"
+
+/* La «pista» de UBWC (bit 18 de TPL1_DBG_ECO_CNTL1) es un ajuste global de las Adreno 7xx y tiene que ser igual en todos
+ * los drivers. Si Android la usa y el nuestro no, después de cada cuadro suyo la GPU lee negras las texturas comprimidas:
+ * el fondo de GNOME se iba a negro con un programa 3D en ventana. Mesa no conoce la de Android y supone una por modelo
+ * (en la 740, apagada; la S23 con One UI la tiene encendida). Aquí se le pregunta a la GPU: el registro guarda lo que
+ * puso el último que la usó, o 0 si acaba de despertar, y al arrancar la sesión solo dibuja Android (la barra de
+ * progreso de la app). Se le pasa a Mesa por FD_DEV_FEATURES. A las apps les da igual: van sin comprimir.
+ * Devuelve 0 si en ~1 s no se supo (p. ej. pantalla apagada): entonces gnome-shell va sin comprimir, que nunca falla. */
+#define TPL1_DBG_ECO_CNTL1 0xb602
+static int iguala_pista_ubwc(void) {
+    struct { unsigned dispositivo, chip, mmu; unsigned long gmem; unsigned gpu; unsigned long tam_gmem; } info = { 0 };
+    struct { unsigned tipo; void *valor; unsigned long tam; } prop = { 1 /* DEVICE_INFO */, &info, sizeof info };
+    struct { unsigned banderas, id; } ctx = { 0x12 /* NO_GMEM_ALLOC | PREAMBLE */, 0 };
+    struct { unsigned id, banderas; unsigned long tam, mapa, gpu, x[2]; } mem = { .tam = 4096 };
+    unsigned valor = 0;
+    int fd = open("/dev/kgsl-3d0", 02000002 /* O_RDWR | O_CLOEXEC */);
+
+    if (fd < 0) return 0;
+    ioctl(fd, 0xC0180902 /* DEVICE_GETPROPERTY */, &prop);
+    if (info.chip >> 24 != 0x43 && (info.chip >> 16 < 0x0701 || info.chip >> 24 > 7)) { // 0701… y 43…: Adreno 7xx
+        close(fd);
+        return 1; // otra generación: no tiene la pista, comprime como siempre
+    }
+    volatile unsigned *p = (void *)-1l;
+    if (ioctl(fd, 0xC0080913 /* DRAWCTXT_CREATE */, &ctx) == 0 && ioctl(fd, 0xC0300934 /* GPUMEM_ALLOC_ID */, &mem) == 0)
+        p = mmap(0, 4096, 3 /* leer y escribir */, 1 /* MAP_SHARED */, fd, (long)mem.id << 12);
+    if (p != (void *)-1l) {
+        p[0] = 0x703e8003; // CP_REG_TO_MEM: un registro a la palabra 16 de este mismo búfer
+        p[1] = TPL1_DBG_ECO_CNTL1 | 1 << 18;
+        p[2] = (unsigned)(mem.gpu + 64); p[3] = (mem.gpu + 64) >> 32;
+        for (int i = 0; i < 300 && !valor; i++) {
+            struct { unsigned long desde, gpu, tam; unsigned banderas, id; } ib = { 0, mem.gpu, 16, 1 /* IB */, mem.id };
+            struct { unsigned long banderas, ibs; unsigned tam_ib, num_ib; unsigned long objs; unsigned tam_obj, num_obj;
+                     unsigned long sinc; unsigned tam_sinc, num_sinc, ctx, marca; }
+                orden = { .banderas = 4 /* SUBMIT_IB_LIST */, .ibs = (unsigned long)&ib, .tam_ib = sizeof ib, .num_ib = 1, .ctx = ctx.id };
+            if (ioctl(fd, 0xC040094A /* GPU_COMMAND */, &orden) != 0) break;
+            struct { unsigned ctx, marca, ms; } espera = { ctx.id, orden.marca, 1000 };
+            if (ioctl(fd, 0x400C0907 /* DEVICE_WAITTIMESTAMP_CTXTID */, &espera) != 0) break;
+            valor = p[16];
+            if (!valor) usleep(1000);
+        }
+        munmap((void *)p, 4096);
+    }
+    close(fd); // suelta también el contexto y la memoria
+    if (valor)
+        setenv("FD_DEV_FEATURES", valor & 1 << 18 ? "enable_tp_ubwc_flag_hint=1" : "enable_tp_ubwc_flag_hint=0", 1);
+    dprintf(2, "Ubuntu Móvil: pista de UBWC de Android: %s (%x)\n",
+            !valor ? "no se supo, GNOME sin comprimir" : valor & 1 << 18 ? "sí" : "no", valor);
+    return valor != 0;
+}
 
 __attribute__((constructor)) static void gpu_select(void) {
     const char *nombre = program_invocation_short_name;
@@ -69,7 +126,7 @@ __attribute__((constructor)) static void gpu_select(void) {
     // como lineales y parpadeaban). Lo que dibuja mutter no sale de él: la GPU lo copia al búfer lineal de la app. Le
     // baja la GPU de 7,2 a 4,4 ms por cuadro animado (docs/wayland.md). Sus hijos (Xwayland, apps) vuelven a noubwc.
     const char *fd = getenv("FD_MESA_DEBUG");
-    if (wayland && strcmp(nombre, "gnome-shell") == 0 && fd && strcmp(fd, "noubwc") == 0) {
+    if (wayland && strcmp(nombre, "gnome-shell") == 0 && fd && strcmp(fd, "noubwc") == 0 && iguala_pista_ubwc()) {
         unsetenv("FD_MESA_DEBUG");
         setenv("UBUNTU_MOVIL_FD_MESA_DEBUG", "noubwc", 1);
     } else if (!fd && (fd = getenv("UBUNTU_MOVIL_FD_MESA_DEBUG")))
