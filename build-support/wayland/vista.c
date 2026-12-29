@@ -153,17 +153,23 @@ static void atiende_pedido(int c) {
     if (fd >= 0) close(fd);
 }
 
-static void *hilo_buferes(void *x) {
+static int abre_buferes(void) {
     int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     struct sockaddr_un dir = { .sun_family = AF_UNIX };
     strcpy(dir.sun_path, ruta_buferes); unlink(ruta_buferes);
-    if (bind(s, (void *)&dir, sizeof dir) || listen(s, 4)) { LOG("no se pudo abrir %s", ruta_buferes); return NULL; }
-    for (;;) {
+    if (bind(s, (void *)&dir, sizeof dir) || listen(s, 4)) { LOG("no se pudo abrir %s", ruta_buferes); close(s); return -1; }
+    return s;
+}
+
+static void *hilo_buferes(void *x) {
+    int s = (int)(intptr_t)x;
+    while (s >= 0) {
         int c = accept4(s, NULL, NULL, SOCK_CLOEXEC);
         if (c < 0) continue;
         atiende_pedido(c);
         close(c);
     }
+    return NULL;
 }
 
 /* ---------- latencia del toque a la pantalla ---------- */
@@ -386,7 +392,9 @@ JNIEXPORT void JNICALL Java_com_coddily_ubuntu_WaylandActivity_nativeIniciar(JNI
     strcpy(ruta_entrada, ruta);
     strcpy(strrchr(ruta_entrada, '/'), "/vista-entrada.sock");
     pthread_t t;
-    pthread_create(&t, NULL, hilo_buferes, NULL); pthread_detach(t);
+    /* El socket de búferes se abre antes de conectarse a mutter: él los pide apenas se conecta la app y, si no los
+     * consigue, no insiste (escritorio en negro hasta volver a abrirlo). Abierto en su hilo, a veces llegaba tarde. */
+    pthread_create(&t, NULL, hilo_buferes, (void *)(intptr_t)abre_buferes()); pthread_detach(t);
     pthread_create(&t, NULL, hilo, NULL); pthread_detach(t);
     pthread_create(&t, NULL, hilo_entrada, NULL); pthread_detach(t);
 }
