@@ -99,8 +99,7 @@ dibujando el escritorio y las dos esperas a relojes que no están alineados (el 
 
 `start.sh` les quita a todos la compresión UBWC (`FD_MESA_DEBUG=noubwc`): termux-x11 lee los cuadros como memoria
 lineal y, comprimidos, parpadean. En Wayland lo que dibuja mutter no sale de él (la GPU lo copia al búfer lineal de la
-app), así que `gpu-select.so` se la devuelve solo a gnome-shell; sus hijos (Xwayland, las apps que lanza) vuelven a
-`noubwc`. Mismo método que arriba, alternando dos veces cada variante (12 dic 2026):
+app), así que `gpu-select.so` se la devuelve a gnome-shell. Mismo método que arriba, alternando dos veces cada variante (12 dic 2026):
 
 | | todo `noubwc` | gnome-shell con UBWC |
 |---|---|---|
@@ -119,13 +118,27 @@ costando ~9 ms de GPU). Forzar `gmem` o `nogmem` daba lo mismo: lo que cuenta es
 que Android dibuja con la GPU las texturas comprimidas de GNOME se leen como ceros: fondo, dock y barra en negro mientras
 un programa 3D dibuja en ventana. `gpu-select.so` lee el registro con KGSL al arrancar gnome-shell (vale 0 cuando la GPU
 acaba de despertar, así que insiste hasta que Android dibuje: 2–18 intentos, menos de 60 ms) y exporta
-`FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1` o `0`. Si en ~1 s no lo sabe, gnome-shell va sin comprimir.
+`FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1` o `0`. Si en ~1 s no lo sabe, todo va sin comprimir.
 
 Cuadros con el fondo negro, grabando la pantalla con glxgears en ventana y GNOME repintándola entera, una sesión nueva por
 medida (28 dic 2026): sin igualar la pista, 0, 78, 78, 73 y 42 %; igualada, 0 % en siete de siete; sin comprimir, 0 % en
 dos de dos. GPU por cuadro en la animación del calendario: 738 mil ciclos sin igualar, 724 mil igualada y 954 mil sin
 comprimir. Leer los píxeles de vuelta (`glReadPixels`) no sirve para medirlo: esa lectura pasa por otra textura
 comprimida y falla por su cuenta.
+
+**Las apps también comprimen (Adreno 7xx).** Con la pista igualada, lo que GNOME abre (Xwayland, las apps del dock, la
+terminal y lo que se lance en ella) hereda la compresión: sus búferes llegan a mutter con el modificador, nadie los lee
+como lineales. Lo que activa D-Bus (Archivos) sigue con `noubwc`, igual que las otras generaciones de Adreno, sin probar.
+S23, 29–30 dic 2026, alternando las variantes:
+
+| | `noubwc` | con UBWC |
+|---|---|---|
+| glmark2 1080p sin ventana, OpenGL: terrain / shadow / refract | 155 / 270 / 89 FPS | 178 / 394 / 137 FPS |
+| Lo mismo por Vulkan (Zink sobre Turnip) | 125 / 272 / 147 FPS | 162 / 454 / 187 FPS |
+| glmark2 720p en ventana: terrain (Wayland) / refract (X11, una pasada) | 266 / 387 FPS | 298 / 573 FPS |
+| Unigine Valley (Wine, DXVK, 720p) a 20 FPS fijos: millones de ciclos de GPU por segundo | 110 | 94 |
+
+Cuadros con el fondo negro, glxgears comprimido en ventana: 0 % en tres sesiones de tres.
 
 ## Salida directa (mutter dibuja en los búferes de la app)
 

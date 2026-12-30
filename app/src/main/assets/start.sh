@@ -59,7 +59,8 @@ if [ "$PANTALLA" = x11 ] || [ "$PANTALLA" = wayland ]; then
   # FIFO GNOME se congelaba: era Zink esperando un vblank que descartaba (lo arregla gpu-select.so, tanda 7).
   # Sin compresión UBWC en cualquier Adreno: el servidor X lee los cuadros como memoria lineal y, comprimidos,
   # parpadean (lfdevs/mesa-for-android-container#99; visto en la 740 y en la 644 con GNOME). Sin ella va
-  # estable y al mismo ritmo (S23: 270 FPS).
+  # estable y al mismo ritmo (S23: 270 FPS). En Wayland nadie los lee así: gpu-select.so la devuelve a GNOME y, en las
+  # Adreno 7xx, a lo que GNOME abre.
   export FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc
   [ "$PANTALLA" = x11 ] && echo ">> servidor X listo"
 else
@@ -115,7 +116,7 @@ chown -R $U: $H/.config
 # x11: driver GL nativo de la Adreno (kgsl), algo más directo que Zink, que es lo que usa GNOME.
 # vnc: virgl (la app arranca su servidor); cada cuadro se copia de vuelta, solo compensa en 3D.
 if [ "$PANTALLA" != vnc ] && [ $USAR_GPU = 1 ]; then
-  printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl FD_MESA_DEBUG=noubwc TU_DEBUG=noubwc\nexec "$@"\n' > /usr/local/bin/gpu
+  printf '#!/bin/sh\n# Ejecuta un programa con la GPU de la Adreno\nunset LIBGL_ALWAYS_SOFTWARE\nexport MESA_LOADER_DRIVER_OVERRIDE=kgsl\nexec "$@"\n' > /usr/local/bin/gpu
 elif [ "$PANTALLA" != vnc ]; then
   printf '#!/bin/sh\necho "gpu: este teléfono no tiene una GPU Adreno compatible; se usa la CPU" >&2\nexec "$@"\n' > /usr/local/bin/gpu
 else
