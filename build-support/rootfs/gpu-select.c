@@ -35,6 +35,7 @@ int access(const char *path, int mode);
 char *strstr(const char *haystack, const char *needle);
 void *dlsym(void *handle, const char *symbol);
 #define RTLD_NEXT ((void *)-1l)
+void *dlopen(const char *path, int flags);
 int open(const char *path, int flags, ...);
 int close(int fd);
 int ioctl(int fd, unsigned long request, ...);
@@ -171,5 +172,9 @@ void *XOpenDisplay(const char *nombre) {
             && strcmp(program_invocation_short_name, "gnome-shell") != 0)
         unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
     if (!real) real = (void *(*)(const char *))dlsym(RTLD_NEXT, "XOpenDisplay");
-    return real(nombre);
+    // RTLD_NEXT no ve la libX11 que llegó con un dlopen (Steam: steamui.so) y se llamaba a 0. Prueba, dentro de la sesión:
+    // python3 -c 'import ctypes as c; c.CDLL("libXtst.so.6"); f=c.CDLL(None).XOpenDisplay; f.restype=c.c_void_p; print(f(None))'
+    void *x11 = real ? 0 : dlopen("libX11.so.6", 1 /* RTLD_LAZY */);
+    if (x11) real = (void *(*)(const char *))dlsym(x11, "XOpenDisplay");
+    return real ? real(nombre) : 0;
 }
