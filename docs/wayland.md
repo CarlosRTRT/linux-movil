@@ -113,6 +113,20 @@ app), así que `gpu-select.so` se la devuelve solo a gnome-shell; sus hijos (Xwa
 Las animaciones del escritorio salen más fluidas; la latencia casi no cambia (el primer cuadro tras el toque sigue
 costando ~9 ms de GPU). Forzar `gmem` o `nogmem` daba lo mismo: lo que cuenta es quitar `noubwc`.
 
+**La pista de UBWC tiene que ser la de Android.** Es el bit 18 de `TPL1_DBG_ECO_CNTL1` (0xb602), global en las Adreno
+7xx. El driver de Android del S23 (V@0676.79) escribe `0x40700`, encendida; Mesa, en la 740, `0x724`, apagada
+([mesa!29754](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/29754)). Si no coinciden, después de cada cuadro
+que Android dibuja con la GPU las texturas comprimidas de GNOME se leen como ceros: fondo, dock y barra en negro mientras
+un programa 3D dibuja en ventana. `gpu-select.so` lee el registro con KGSL al arrancar gnome-shell (vale 0 cuando la GPU
+acaba de despertar, así que insiste hasta que Android dibuje: 2–18 intentos, menos de 60 ms) y exporta
+`FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1` o `0`. Si en ~1 s no lo sabe, gnome-shell va sin comprimir.
+
+Cuadros con el fondo negro, grabando la pantalla con glxgears en ventana y GNOME repintándola entera, una sesión nueva por
+medida (28 dic 2026): sin igualar la pista, 0, 78, 78, 73 y 42 %; igualada, 0 % en siete de siete; sin comprimir, 0 % en
+dos de dos. GPU por cuadro en la animación del calendario: 738 mil ciclos sin igualar, 724 mil igualada y 954 mil sin
+comprimir. Leer los píxeles de vuelta (`glReadPixels`) no sirve para medirlo: esa lectura pasa por otra textura
+comprimida y falla por su cuenta.
+
 ## Salida directa (mutter dibuja en los búferes de la app)
 
 `mutter-salida-app.patch`: la imagen ya no pasa por ScreenCast, PipeWire ni `puente` (que no arranca), y desaparece la
