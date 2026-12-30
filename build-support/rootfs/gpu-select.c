@@ -51,10 +51,11 @@ int dprintf(int fd, const char *format, ...);
  * el fondo de GNOME se iba a negro con un programa 3D en ventana. Mesa no conoce la de Android y supone una por modelo
  * (en la 740, apagada; la S23 con One UI la tiene encendida). Aquí se le pregunta a la GPU: el registro guarda lo que
  * puso el último que la usó, o 0 si acaba de despertar, y al arrancar la sesión solo dibuja Android (la barra de
- * progreso de la app). Se le pasa a Mesa por FD_DEV_FEATURES. A las apps les da igual: van sin comprimir.
- * Devuelve 0 si en ~1 s no se supo (p. ej. pantalla apagada): entonces gnome-shell va sin comprimir, que nunca falla. */
+ * progreso de la app). Se le pasa a Mesa por FD_DEV_FEATURES, que heredan las apps.
+ * Si en ~1 s no se supo (p. ej. pantalla apagada), todo va sin comprimir, que nunca falla. */
 #define TPL1_DBG_ECO_CNTL1 0xb602
-static int iguala_pista_ubwc(void) {
+#define ADRENO_7XX 2
+static int iguala_pista_ubwc(void) { // 0: no se supo; 1: esta GPU no tiene la pista; ADRENO_7XX: igualada
     struct { unsigned dispositivo, chip, mmu; unsigned long gmem; unsigned gpu; unsigned long tam_gmem; } info = { 0 };
     struct { unsigned tipo; void *valor; unsigned long tam; } prop = { 1 /* DEVICE_INFO */, &info, sizeof info };
     struct { unsigned banderas, id; } ctx = { 0x12 /* NO_GMEM_ALLOC | PREAMBLE */, 0 };
@@ -93,7 +94,7 @@ static int iguala_pista_ubwc(void) {
         setenv("FD_DEV_FEATURES", valor & 1 << 18 ? "enable_tp_ubwc_flag_hint=1" : "enable_tp_ubwc_flag_hint=0", 1);
     dprintf(2, "Ubuntu Móvil: pista de UBWC de Android: %s (%x)\n",
             !valor ? "no se supo, GNOME sin comprimir" : valor & 1 << 18 ? "sí" : "no", valor);
-    return valor != 0;
+    return valor ? ADRENO_7XX : 0;
 }
 
 __attribute__((constructor)) static void gpu_select(void) {
@@ -124,11 +125,15 @@ __attribute__((constructor)) static void gpu_select(void) {
 
     // Sesión Wayland: gnome-shell con la compresión UBWC que start.sh les quita a todos (el servidor X leía los cuadros
     // como lineales y parpadeaban). Lo que dibuja mutter no sale de él: la GPU lo copia al búfer lineal de la app. Le
-    // baja la GPU de 7,2 a 4,4 ms por cuadro animado (docs/wayland.md). Sus hijos (Xwayland, apps) vuelven a noubwc.
+    // baja la GPU de 7,2 a 4,4 ms por cuadro animado (docs/wayland.md). En las Adreno 7xx la heredan sus hijos (Xwayland y
+    // las apps), con la misma pista: entregan sus búferes a mutter con el modificador. En las demás, sin probar, siguen
+    // con noubwc.
     const char *fd = getenv("FD_MESA_DEBUG");
-    if (wayland && strcmp(nombre, "gnome-shell") == 0 && fd && strcmp(fd, "noubwc") == 0 && iguala_pista_ubwc()) {
+    int pista = 0;
+    if (wayland && strcmp(nombre, "gnome-shell") == 0 && fd && strcmp(fd, "noubwc") == 0 && (pista = iguala_pista_ubwc())) {
         unsetenv("FD_MESA_DEBUG");
-        setenv("UBUNTU_MOVIL_FD_MESA_DEBUG", "noubwc", 1);
+        if (pista == ADRENO_7XX) unsetenv("TU_DEBUG");
+        else setenv("UBUNTU_MOVIL_FD_MESA_DEBUG", "noubwc", 1);
     } else if (!fd && (fd = getenv("UBUNTU_MOVIL_FD_MESA_DEBUG")))
         setenv("FD_MESA_DEBUG", fd, 1);
 
