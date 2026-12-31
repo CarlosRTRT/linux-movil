@@ -38,6 +38,8 @@ enum {
     SYS_getxattr = 8, SYS_lgetxattr = 9, SYS_listxattr = 11, SYS_llistxattr = 12, SYS_setxattr = 5, SYS_lsetxattr = 6,
     SYS_removexattr = 14, SYS_lremovexattr = 15, SYS_io_uring_setup = 425, SYS_io_uring_enter = 426,
     SYS_io_uring_register = 427, SYS_keyctl = 219, SYS_add_key = 217, SYS_kcmp = 272, SYS_mount = 40, SYS_chroot = 51,
+    SYS_fstat = 80, SYS_lseek = 62, SYS_getdents64 = 61, SYS_getsockname = 204, SYS_getpeername = 205, SYS_getsockopt = 209,
+    SYS_memfd_create = 279, SYS_pidfd_open = 434, SYS_pidfd_getfd = 438,
     SYS_syslog = 116, SYS_acct = 89, SYS_fanotify_init = 262, SYS_name_to_handle_at = 264,
 };
 static i64 sc(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
@@ -284,8 +286,65 @@ static i64 copia_archivo(const char *de, const char *a) {
 /* Cada caso en su propia función (noinline), con solo los búferes que necesita: el manejador puede correr en
  * pilas de señales pequeñas (las de Firefox son de 16 KB, y el kernel ya pone ahí su marco de la señal). */
 #define NI __attribute__((noinline))
+/* /proc/net/{tcp,tcp6,udp,udp6}: Android no deja leerlas, y sin ellas lsof, ss y netstat no ven nada (el cliente de Steam
+ * comprueba con lsof quién se conecta a él). Se rehacen con una copia (pidfd_getfd) de cada conexión de los procesos de la
+ * app. Devuelve un archivo en memoria, o el mismo EACCES de Android si no se puede (antes de Android 12). */
+struct entrada { u64 ino; i64 sig; u16 largo; u8 tipo; char nombre[]; };
+static i64 numero(const char *s) { i64 n = 0; while (*s >= '0' && *s <= '9') n = n * 10 + *s++ - '0'; return *s ? -1 : n; }
+static char *hexa(char *o, u64 v, int n) { while (n--) *o++ = "0123456789ABCDEF"[v >> 4 * n & 15]; return o; }
+static char *decimal(char *o, u64 v) { char d[20]; int m = 0; do d[m++] = (char)('0' + v % 10); while (v /= 10); while (m) *o++ = d[--m]; return o; }
+static char *direccion(char *o, const u8 *s, int v6) { /* como el kernel: palabras de 32 bits en hexadecimal, y el puerto */
+    for (int i = 0; i < (v6 ? 4 : 1); i++) o = hexa(o, *(const u32 *)(s + (v6 ? 8 : 4) + 4 * i), 8);
+    *o++ = ':'; o = hexa(o, (u64)(s[2] << 8 | s[3]), 4); *o++ = ' '; return o;
+}
+struct conexion { char procesos[4096], fds[4096]; u64 vistas[1024], n; };
+NI static void apunta(i64 sal, i64 s, int udp, int v6, struct conexion *w) {
+    u8 aqui[28] __attribute__((aligned(4))) = {0}, alla[28] __attribute__((aligned(4))) = {0}, info[8] = {0};
+    u32 v = 0, l = 4; u64 st[16]; char b[256], *o = b;
+    if (S5(SYS_getsockopt, s, 1, 39 /* SO_DOMAIN */, &v, &l) || v != (v6 ? 10u : 2u)) return;
+    if (S5(SYS_getsockopt, s, 1, 38 /* SO_PROTOCOL */, &v, &l) || v != (udp ? 17u : 6u) || S2(SYS_fstat, s, st)) return;
+    for (u64 i = 0; i < w->n; i++) if (w->vistas[i] == st[1]) return; /* la misma, heredada por varios procesos */
+    if (w->n < 1024) w->vistas[w->n++] = st[1]; /* ponytail: de la 1025 en adelante puede salir repetida */
+    l = 28; S3(SYS_getsockname, s, aqui, &l); l = 28; i64 sin = S3(SYS_getpeername, s, alla, &l);
+    l = 8; info[0] = sin ? 7 : 1; if (!udp) S5(SYS_getsockopt, s, 6, 11 /* TCP_INFO */, info, &l);
+    o += cpy(o, "   "); o = decimal(o, w->n - 1); o += cpy(o, ": "); o = direccion(o, aqui, v6); o = direccion(o, alla, v6);
+    o = hexa(o, info[0], 2); o += cpy(o, " 00000000:00000000 00:00000000 00000000 "); o = decimal(o, (u64)S0(SYS_getuid));
+    o += cpy(o, " 0 "); o = decimal(o, st[1]); o += cpy(o, " 1 0000000000000000 20 4 30 10 -1\n");
+    S3(SYS_write, sal, b, o - b);
+}
+NI static i64 conexiones(const char *p, i64 banderas) { /* p: lo que sigue a /proc/net/ */
+    int udp = prefijo(p, "udp"), v6 = p[0] && p[1] && p[2] && p[3] == '6';
+    if ((!udp && !prefijo(p, "tcp")) || p[3 + v6]) return -13;
+    u64 m = BIT_SIGSYS; S4(SYS_rt_sigprocmask, 1 /* UNBLOCK */, &m, 0, 8); /* si Android la bloquea: ENOSYS, no morir */
+    if (S3(SYS_pidfd_getfd, -1, 0, 0) == -38) return -13;
+    struct conexion *w = (struct conexion *)S6(SYS_mmap, 0, sizeof *w, 3, 0x22, -1, 0); if (error_mmap((i64)w)) return (i64)w;
+    i64 proc = S4(SYS_openat, -100, "/proc", 0x84000 /* DIRECTORY|CLOEXEC */, 0), n, k;
+    i64 sal = S2(SYS_memfd_create, "net", banderas & 0x80000 ? 1 : 0);
+    const char *t = v6 ? "  sl  local_address                         remote_address                        st" : "  sl  local_address rem_address   st";
+    S3(SYS_write, sal, t, slen(t)); t = " tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"; S3(SYS_write, sal, t, slen(t));
+    t = udp ? " ref pointer drops\n" : "\n"; S3(SYS_write, sal, t, slen(t));
+    while (sal >= 0 && (n = S3(SYS_getdents64, proc, w->procesos, sizeof w->procesos)) > 0)
+        for (char *q = w->procesos; q < w->procesos + n; q += ((struct entrada *)q)->largo) {
+            const char *pid = ((struct entrada *)q)->nombre; char r[40], e[8]; if (numero(pid) <= 0) continue;
+            cpy(r + cpy(r, pid), "/fd");
+            i64 pf = S2(SYS_pidfd_open, numero(pid), 0), dir = S4(SYS_openat, proc, r, 0x84000, 0);
+            while (pf >= 0 && dir >= 0 && (k = S3(SYS_getdents64, dir, w->fds, sizeof w->fds)) > 0)
+                for (char *x = w->fds; x < w->fds + k; x += ((struct entrada *)x)->largo) {
+                    const char *fd = ((struct entrada *)x)->nombre;
+                    if (S4(SYS_readlinkat, dir, fd, e, 8) != 8 || !prefijo(e, "socket:[")) continue;
+                    i64 s = S3(SYS_pidfd_getfd, pf, numero(fd), 0); if (s < 0) continue;
+                    apunta(sal, s, udp, v6, w); S1(SYS_close, s);
+                }
+            if (dir >= 0) S1(SYS_close, dir);
+            if (pf >= 0) S1(SYS_close, pf);
+        }
+    if (proc >= 0) S1(SYS_close, proc);
+    S2(SYS_munmap, w, sizeof *w); if (sal >= 0) S3(SYS_lseek, sal, 0, 0);
+    return sal;
+}
 NI static i64 ruta2(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) { /* (dirfd, ruta, ...) */
-    char t[RUTA]; i64 r = sc(n, a, (i64)traduce((const char *)b, t), c, d, e, f);
+    char t[RUTA]; const char *p = traduce((const char *)b, t); i64 r = sc(n, a, (i64)p, c, d, e, f);
+    if (r == -13 /* EACCES */ && n == SYS_openat && prefijo(p, "/proc/net/")) return conexiones(p + 10, c);
     if (reintentable(r)) {
         struct trabajo *w = pide(); const char *q = resuelta_en((const char *)b, sigue(n, c, d, e), w, a);
         if (q) r = sc(n, a, (i64)q, c, d, e, f);
