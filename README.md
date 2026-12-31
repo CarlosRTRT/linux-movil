@@ -104,10 +104,10 @@ Sin root no se puede hacer `chroot`, así que se usa **PRoot** (de Termux), que 
 
 ### Modo rápido: el traductor (sin PRoot)
 
-PRoot es lento porque detiene el programa en cada llamada al sistema (`ptrace`). Con el interruptor **«Modo rápido (experimental)»**, el escritorio corre a través de un **traductor propio**, [`libtraductor.so`](build-support/traductor/traductor.c): un binario estático de ~50 KB, sin libc, que no usa `ptrace` ni root.
+PRoot es lento porque detiene el programa en cada llamada al sistema (`ptrace`). Con el interruptor **«Modo rápido (experimental)»**, el escritorio corre a través de un **traductor propio**, [`libtraductor.so`](build-support/traductor/traductor.c): un binario estático de ~70 KB, sin libc, que no usa `ptrace` ni root.
 
 - Instala su propio **filtro seccomp**, que atrapa (con `SIGSYS`) solo las llamadas que llevan rutas. Su manejador las traduce a la carpeta del sistema y las repite. Las demás llamadas pasan sin coste.
-- **Emula las llamadas que bloquea Android** (`set_robust_list`, `rseq`, `accept`, las de credenciales…): la glibc de Ubuntu y la de Kali funcionan **sin modificarlas**.
+- **Emula las llamadas que bloquea Android** (`set_robust_list`, `rseq`, `accept`, las de credenciales…): la glibc de Ubuntu y la de Kali funcionan **sin modificarlas**. También rehace `/proc/net/tcp`, que Android no deja leer: `lsof` y `netstat` muestran las conexiones de Ubuntu (Android 12 o posterior).
 - **Carga él mismo cada programa** y su `ld.so`; un `execve` atrapado vuelve a pasar por el traductor.
 - Resuelve los **enlaces simbólicos absolutos** solo cuando una llamada falla (no siempre, como PRoot) y copia los enlaces duros que Android rechaza.
 - Lo que necesita root sigue con PRoot: `start.sh` prepara la sesión con PRoot y **`sudo`** pasa las órdenes a un servidor que las ejecuta con PRoot sobre la misma terminal (`sudo apt install` funciona).

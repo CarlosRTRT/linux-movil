@@ -1,5 +1,5 @@
-/* Prueba del traductor: lista de cerrojos robustos, máscara de señales, argumentos contiguos y ejecutar páginas
- * modificadas de un archivo.
+/* Prueba del traductor: lista de cerrojos robustos, /proc/net/tcp, máscara de señales, argumentos contiguos y ejecutar
+ * páginas modificadas de un archivo.
  * Dentro de Ubuntu en modo rápido: gcc -o prueba prueba-traductor.c && ./prueba uno dos tres */
 #include <assert.h>
 #include <signal.h>
@@ -12,12 +12,32 @@
 #include <limits.h>
 #include <pthread.h>
 #include <sys/syscall.h>
+#include <errno.h>
+#include <arpa/inet.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 static volatile int llego; static void h(int s) { (void)s; llego++; }
 static void *robusta(void *x) { /* vacía: apunta a sí misma; -32 es la distancia de glibc en 64 bits */
     long *l = 0; size_t n = 0; assert(!syscall(SYS_get_robust_list, 0, &l, &n)); assert(n == 24 && l[0] == (long)l && l[1] == -32); (void)x; return l;
 }
+static void conexiones(void) { /* nuestra conexión sale una sola vez (aunque esté duplicada) y con su inodo */
+    struct sockaddr_in a = { AF_INET, 0, { htonl(INADDR_LOOPBACK) } }; socklen_t l = sizeof a; struct stat st; char b[256], e[32]; int n = 0, r;
+    int s = socket(AF_INET, SOCK_STREAM, 0); assert(!bind(s, (void *)&a, l) && !listen(s, 1) && !getsockname(s, (void *)&a, &l) && !fstat(s, &st) && dup(s) > 0);
+    sprintf(e, " 0100007F:%04X ", ntohs(a.sin_port)); FILE *f = fopen("/proc/net/tcp", "r"); assert(f);
+    while (fgets(b, sizeof b, f)) { char *q = strstr(b, e); unsigned long i; if (q) { n++; assert(sscanf(q, "%*s %*s 0A %*s %*s %*s %*u %*u %lu", &i) == 1 && i == st.st_ino); } }
+    assert(n == 1); fclose(f);
+    if (!fork()) { /* como antes de Android 12, donde pidfd_getfd (438) está bloqueada: EACCES, no morir */
+        struct sock_filter g[] = { BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 438, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW) };
+        struct sock_fprog p = { 4, g }; assert(!prctl(PR_SET_SECCOMP, 2, &p)); _exit(fopen("/proc/net/tcp", "r") ? 1 : errno);
+    }
+    wait(&r); assert(WIFEXITED(r) && WEXITSTATUS(r) == EACCES);
+}
 int main(int argc, char **argv, char **envp) {
     pthread_t t; void *otra; assert(!pthread_create(&t, 0, robusta, 0) && !pthread_join(t, &otra) && otra != robusta(0));
+    conexiones();
     sigset_t b, v, p; signal(SIGUSR1, h); sigemptyset(&b); sigaddset(&b, SIGUSR1);
     assert(!sigprocmask(SIG_BLOCK, &b, &v)); assert(!sigismember(&v, SIGUSR1) && !sigismember(&v, SIGSYS));
     raise(SIGUSR1); assert(!llego); assert(!sigpending(&p) && sigismember(&p, SIGUSR1));
