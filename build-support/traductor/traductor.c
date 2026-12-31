@@ -34,7 +34,7 @@ enum {
     SYS_socket = 198, SYS_listen = 201, SYS_sendmsg = 211, SYS_recvmsg = 212, SYS_clone = 220, SYS_wait4 = 260,
     SYS_dup3 = 24, SYS_setsid = 157,
     SYS_getrandom = 278, SYS_execveat = 281, SYS_statx = 291, SYS_rseq = 293, SYS_set_robust_list = 99,
-    SYS_get_robust_list = 100, SYS_seccomp = 277, SYS_openat2 = 437, SYS_faccessat2 = 439, SYS_clone3 = 435,
+    SYS_get_robust_list = 100, SYS_gettid = 178, SYS_seccomp = 277, SYS_openat2 = 437, SYS_faccessat2 = 439, SYS_clone3 = 435,
     SYS_getxattr = 8, SYS_lgetxattr = 9, SYS_listxattr = 11, SYS_llistxattr = 12, SYS_setxattr = 5, SYS_lsetxattr = 6,
     SYS_removexattr = 14, SYS_lremovexattr = 15, SYS_io_uring_setup = 425, SYS_io_uring_enter = 426,
     SYS_io_uring_register = 427, SYS_keyctl = 219, SYS_add_key = 217, SYS_kcmp = 272, SYS_mount = 40, SYS_chroot = 51,
@@ -74,6 +74,8 @@ static void muere(const char *m) { muere_en("", m); }
 
 /* ---------- estado (por proceso: se copia con fork) ---------- */
 #define RUTA 4096
+static i64 robusta; /* de TPIDR_EL0 a la lista de cerrojos robustos de glibc */
+static i64 hilo_tp(void) { i64 t; __asm__("mrs %0, tpidr_el0" : "=r"(t)); return t; }
 static char raiz[RUTA];  static u64 nraiz;   /* rootfs en Android, p. ej. /data/user/0/.../files/rootfs */
 static char raiz2[RUTA]; static u64 nraiz2;  /* la misma, como la nombra el kernel (getcwd): /data/data/... */
 static char shm[RUTA];                       /* lo que PRoot monta como /dev/shm: <rootfs>/../shm */
@@ -435,7 +437,14 @@ static void manejador(int sig, struct sinfo *si, struct uctx *uc) {
         else res = sc(n, a, b, c, d, 0, 0);
         break;
     /* bloqueadas por el filtro de Android: emular */
-    case SYS_set_robust_list: case SYS_get_robust_list: case SYS_rseq:
+    /* glibc guarda la lista a la misma distancia del TPIDR_EL0 en todos los hilos: basta anotarla una vez. El cliente de
+     * Steam la pide para sus cerrojos compartidos y se cierra si no la recibe.
+     * ponytail: nadie suelta los cerrojos de un proceso que muere (lo haría el kernel); por eso set sigue dando ENOSYS */
+    case SYS_set_robust_list: robusta = a - hilo_tp(); res = -38; break;
+    case SYS_get_robust_list:
+        if (!robusta || (a && a != S0(SYS_gettid))) { res = -38; break; }
+        *(i64 *)b = hilo_tp() + robusta; *(u64 *)c = 24; res = 0; break;
+    case SYS_rseq:
     case SYS_io_uring_setup: case SYS_io_uring_enter: case SYS_io_uring_register:
     case SYS_keyctl: case SYS_add_key: case SYS_kcmp: case SYS_fanotify_init: case SYS_name_to_handle_at:
     case SYS_syslog: case SYS_acct:

@@ -1,4 +1,5 @@
-/* Prueba del traductor: máscara de señales, argumentos contiguos y ejecutar páginas modificadas de un archivo.
+/* Prueba del traductor: lista de cerrojos robustos, máscara de señales, argumentos contiguos y ejecutar páginas
+ * modificadas de un archivo.
  * Dentro de Ubuntu en modo rápido: gcc -o prueba prueba-traductor.c && ./prueba uno dos tres */
 #include <assert.h>
 #include <signal.h>
@@ -9,8 +10,14 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <pthread.h>
+#include <sys/syscall.h>
 static volatile int llego; static void h(int s) { (void)s; llego++; }
+static void *robusta(void *x) { /* vacía: apunta a sí misma; -32 es la distancia de glibc en 64 bits */
+    long *l = 0; size_t n = 0; assert(!syscall(SYS_get_robust_list, 0, &l, &n)); assert(n == 24 && l[0] == (long)l && l[1] == -32); (void)x; return l;
+}
 int main(int argc, char **argv, char **envp) {
+    pthread_t t; void *otra; assert(!pthread_create(&t, 0, robusta, 0) && !pthread_join(t, &otra) && otra != robusta(0));
     sigset_t b, v, p; signal(SIGUSR1, h); sigemptyset(&b); sigaddset(&b, SIGUSR1);
     assert(!sigprocmask(SIG_BLOCK, &b, &v)); assert(!sigismember(&v, SIGUSR1) && !sigismember(&v, SIGSYS));
     raise(SIGUSR1); assert(!llego); assert(!sigpending(&p) && sigismember(&p, SIGUSR1));
